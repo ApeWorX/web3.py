@@ -259,7 +259,7 @@ seconds or as an HTTP-date), the wait is at least that long, also capped at
     .. py:attribute:: errors
 
         A tuple of exceptions that the provider should retry on. The default is
-        ``HTTPProvider``: ``(ConnectionError, requests.HTTPError, requests.Timeout)``
+        ``HTTPProvider``: ``(requests.ConnectionError, requests.HTTPError, requests.Timeout)``
         and ``AsyncHTTPProvider``: ``(aiohttp.ClientError, asyncio.TimeoutError)``.
 
     .. py:attribute:: retries
@@ -347,7 +347,7 @@ When every attempt fails with a status in ``retry_status_codes``, the provider r
 
 For the different http providers, ``DEFAULT_EXCEPTIONS`` is defined as:
 
-- ``HTTPProvider``: ``(ConnectionError, requests.HTTPError, requests.Timeout)``
+- ``HTTPProvider``: ``(requests.ConnectionError, requests.HTTPError, requests.Timeout)``
 - ``AsyncHTTPProvider``: ``(aiohttp.ClientError, asyncio.TimeoutError)``
 
 To retry every HTTP error status and ignore ``Retry-After``, as before these options
