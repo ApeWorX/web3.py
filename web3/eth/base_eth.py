@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from typing import (
     Any,
     NoReturn,
@@ -48,7 +49,7 @@ class BaseEth(Module):
     _default_account: ChecksumAddress | Empty = empty
     _default_block: BlockIdentifier = "latest"
     _default_contract_factory: Any = None
-    _gas_price_strategy = None
+    _gas_price_strategy: Callable[..., Wei] | None = None
 
     is_async = False
     account = Account()
