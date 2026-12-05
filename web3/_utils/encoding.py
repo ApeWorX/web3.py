@@ -84,7 +84,12 @@ def hex_encode_abi_type(
     elif is_address_type(abi_type):
         return pad_hex(value, data_size)
     elif is_bytes_type(abi_type):
-        if is_bytes(value):
+        sized = re.fullmatch(r"bytes(\d+)", abi_type)
+        if sized is not None:
+            bit_size = force_size if force_size is not None else int(sized.group(1)) * 8
+            hex_val = encode_hex(value) if is_bytes(value) else value
+            return pad_hex_right(hex_val, bit_size)
+        elif is_bytes(value):
             return encode_hex(value)
         else:
             return value
@@ -120,6 +125,14 @@ def pad_hex(value: Any, bit_size: int) -> HexStr:
     """
     value = remove_0x_prefix(value)
     return add_0x_prefix(value.zfill(int(bit_size / 4)))
+
+
+def pad_hex_right(value: Any, bit_size: int) -> HexStr:
+    """
+    Right-pads a hex string with zeros up to the given bit_size
+    """
+    value = remove_0x_prefix(value)
+    return add_0x_prefix(HexStr(value.ljust(int(bit_size / 4), "0")))
 
 
 def trim_hex(hexstr: HexStr) -> HexStr:
