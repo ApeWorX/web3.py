@@ -1,11 +1,12 @@
 name: PR Title
 
 on:
-  pull_request_target:
+  pull_request:
     types:
     - opened
     - edited
     - synchronize
+    - reopened
 
 permissions:
   contents: read
