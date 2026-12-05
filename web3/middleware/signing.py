@@ -142,7 +142,7 @@ def format_transaction(transaction: TxParams) -> TxParams:
 
 
 class SignAndSendRawMiddlewareBuilder(Web3MiddlewareBuilder):
-    _accounts = None
+    _accounts: dict[ChecksumAddress, LocalAccount]
     format_and_fill_tx = None
 
     @staticmethod

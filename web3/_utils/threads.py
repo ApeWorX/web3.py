@@ -61,7 +61,7 @@ class Timeout(Exception):
         return f"{self.seconds} seconds"
 
     @property
-    def expire_at(self) -> int:
+    def expire_at(self) -> float:
         if self.seconds is None:
             raise Web3ValueError(
                 "Timeouts with `seconds == None` do not have an expiration time"
