@@ -34,6 +34,11 @@ guidelines for [contributing](https://web3py.readthedocs.io/en/latest/contributi
 then check out issues that are labeled
 [Good First Issue](https://github.com/ApeWorX/web3.py/issues?q=is%3Aissue+is%3Aopen+label%3A%22Good+First+Issue%22).
 
+## Security Vulnerabilities
+
+Please report suspected vulnerabilities privately through the contacts in our
+[security policy](https://github.com/ApeWorX/web3.py/security/policy). Do not share exploit details in a public issue.
+
 ______________________________________________________________________
 
 ## Questions on Implementation or Usage?
