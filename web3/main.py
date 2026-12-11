@@ -24,6 +24,9 @@ from eth_utils import (
     to_text,
     to_wei,
 )
+from eth_utils.units import (
+    units as eth_units,
+)
 from functools import (
     wraps,
 )
@@ -252,6 +255,18 @@ class BaseWeb3:
     @staticmethod
     @wraps(to_wei)
     def to_wei(number: int | float | str | decimal.Decimal, unit: str) -> Wei:
+        if isinstance(unit, str) and unit.lower() in eth_units:
+            if isinstance(number, float):
+                d_number = decimal.Decimal(str(number))
+            elif isinstance(number, decimal.Decimal):
+                d_number = number
+            else:
+                d_number = decimal.Decimal(value=number)
+            wei = d_number * eth_units[unit.lower()]
+            if wei != wei.to_integral_value():
+                raise ValueError(
+                    f"Cannot convert {number} {unit} to an integer number of wei"
+                )
         return cast(Wei, to_wei(number, unit))
 
     @staticmethod
