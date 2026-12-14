@@ -118,12 +118,12 @@ def test_exception_retry_middleware_with_allow_list_kwarg(make_post_request_mock
 
     with pytest.raises(ConnectionError):
         w3.provider.make_request(RPCEndpoint("test_userProvidedMethod"), [])
-        assert make_post_request_mock.call_count == TEST_RETRY_COUNT
+    assert make_post_request_mock.call_count == TEST_RETRY_COUNT
 
     make_post_request_mock.reset_mock()
     with pytest.raises(ConnectionError):
         w3.provider.make_request(RPCEndpoint("eth_getBalance"), [])
-        assert make_post_request_mock.call_count == 1
+    assert make_post_request_mock.call_count == 1
 
 
 # -- async -- #
