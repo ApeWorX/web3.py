@@ -1,4 +1,7 @@
-from collections.abc import Iterable
+from collections.abc import (
+    Iterable,
+    Sequence,
+)
 import logging
 import time
 from typing import (
@@ -43,6 +46,7 @@ from ..base import (
 from .utils import (
     ExceptionRetryConfiguration,
     check_if_retry_on_failure,
+    resolve_already_known_transactions,
 )
 
 if TYPE_CHECKING:
@@ -123,30 +127,56 @@ class HTTPProvider(JSONBaseProvider):
 
     def _make_request(self, method: RPCEndpoint, request_data: bytes) -> bytes:
         """
-        If exception_retry_configuration is set, retry on failure; otherwise, make
-        the request without retrying.
+        Make the request, retrying per ``exception_retry_configuration`` (no retries
+        when it is ``None``).
         """
-        if self.exception_retry_configuration is not None and check_if_retry_on_failure(
-            method, self.exception_retry_configuration.method_allowlist
+        return self._make_request_with_retry([method], request_data)
+
+    def _make_request_with_retry(
+        self, methods: Sequence[RPCEndpoint], request_data: bytes
+    ) -> bytes:
+        config = self.exception_retry_configuration
+        if config is None or not all(
+            check_if_retry_on_failure(method, config.method_allowlist)
+            for method in methods
         ):
-            for i in range(self.exception_retry_configuration.retries):
-                try:
-                    return self._request_session_manager.make_post_request(
-                        self.endpoint_uri, request_data, **self.get_request_kwargs()
-                    )
-                except tuple(self.exception_retry_configuration.errors) as e:
-                    if i < self.exception_retry_configuration.retries - 1:
-                        time.sleep(
-                            self.exception_retry_configuration.backoff_factor * 2**i
-                        )
-                        continue
-                    else:
-                        raise e
-            return None
-        else:
             return self._request_session_manager.make_post_request(
                 self.endpoint_uri, request_data, **self.get_request_kwargs()
             )
+
+        attempt = 0
+        while True:
+            try:
+                response = self._request_session_manager.make_post_request(
+                    self.endpoint_uri, request_data, **self.get_request_kwargs()
+                )
+            except tuple(config.errors) as error:
+                if not config.should_retry(error):
+                    raise
+
+                if attempt >= config.attempts - 1:
+                    if (exhausted := config.exhausted(error, methods)) is error:
+                        raise
+
+                    raise exhausted from error
+
+                delay = config.get_delay(attempt, config.get_retry_after(error))
+                self.logger.debug(
+                    "Retrying request in %.2fs (attempt %d/%d) after: %r",
+                    delay,
+                    attempt + 2,
+                    config.attempts,
+                    error,
+                )
+                time.sleep(delay)
+                attempt += 1
+                continue
+
+            if attempt and "eth_sendRawTransaction" in methods:
+                # The node may have accepted the transaction on a failed attempt.
+                return resolve_already_known_transactions(request_data, response)
+
+            return response
 
     @handle_request_caching
     def make_request(self, method: RPCEndpoint, params: Any) -> RPCResponse:
@@ -169,8 +199,8 @@ class HTTPProvider(JSONBaseProvider):
     ) -> list[RPCResponse] | RPCResponse:
         self.logger.debug("Making batch request HTTP, uri: `%s`", self.endpoint_uri)
         request_data = self.encode_batch_rpc_request(batch_requests)
-        raw_response = self._request_session_manager.make_post_request(
-            self.endpoint_uri, request_data, **self.get_request_kwargs()
+        raw_response = self._make_request_with_retry(
+            [method for method, _ in batch_requests], request_data
         )
         self.logger.debug("Received batch response HTTP.")
         response = self.decode_rpc_response(raw_response)
