@@ -109,7 +109,11 @@ def construct_event_filter_params(
     )
 
     if topics is not None:
-        if len(topic_set) > 1:
+        # Non-anonymous topic sets always include the signature. Anonymous
+        # events do not, so a single generated topic is already an argument
+        # filter and must not be replaced by ``topics``.
+        signature_topics = 0 if event_abi.get("anonymous", False) else 1
+        if len(topic_set) > signature_topics:
             raise Web3TypeError(
                 "Merging the topics argument with topics generated "
                 "from argument_filters is not supported."

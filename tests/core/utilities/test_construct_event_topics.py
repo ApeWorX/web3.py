@@ -162,3 +162,33 @@ def test_construct_event_topics_non_strict(w3_non_strict_abi, arguments, expecte
 def test_construct_event_topics_strict_errors(w3, arguments, error):
     with pytest.raises(error):
         construct_event_topic_set(EVENT_2_ABI, w3.codec, arguments)
+
+
+ANON_EVENT_ABI = {
+    "anonymous": True,
+    "inputs": [
+        {"indexed": True, "name": "a", "type": "uint256"},
+        {"indexed": True, "name": "b", "type": "uint256"},
+        {"indexed": False, "name": "s", "type": "string"},
+    ],
+    "name": "Anon",
+    "type": "event",
+}
+
+
+def test_construct_event_topics_anonymous_omits_signature(w3):
+    # No argument filter: anonymous events contribute no topics at all.
+    assert construct_event_topic_set(ANON_EVENT_ABI, w3.codec, None) == []
+    # Indexed filters start at topic 0. A filter on the second indexed arg
+    # stays in topic 1, with topic 0 left open.
+    assert construct_event_topic_set(ANON_EVENT_ABI, w3.codec, {"a": 5}) == [
+        hex_and_pad(5)
+    ]
+    assert construct_event_topic_set(ANON_EVENT_ABI, w3.codec, {"b": 7}) == [
+        None,
+        hex_and_pad(7),
+    ]
+    # A non-indexed argument does not occupy a topic slot.
+    assert construct_event_topic_set(
+        ANON_EVENT_ABI, w3.codec, {"a": 5, "s": "anon-value"}
+    ) == [hex_and_pad(5)]
