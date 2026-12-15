@@ -109,8 +109,8 @@ def test_contract_events_init_with_class_vars(
             assert event_by_name.argument_names == tuple(get_abi_input_names(event_abi))
             assert event_by_name.argument_types == tuple(get_abi_input_types(event_abi))
 
-        # Check properties of math_contract.events._EventName(arg_names)
-        event_by_signature = math_contract.events[f"_{abi_to_signature(event_abi)}"]
+        # Check properties of math_contract.events.EventName(arg_names)
+        event_by_signature = math_contract.events[abi_to_signature(event_abi)]
         assert event_by_signature.name == get_name_from_abi_element_identifier(
             abi_to_signature(event_abi)
         )
@@ -236,3 +236,80 @@ def test_async_appropriate_exceptions_based_on_namespaces_no_abi(async_w3, names
 
     with pytest.raises(NoABIFound):
         namespace_instance.doesNotExist()
+
+
+def _supply_function(name):
+    return {
+        "name": name,
+        "type": "function",
+        "inputs": [],
+        "outputs": [{"name": "", "type": "uint256"}],
+    }
+
+
+def _transfer_event(name):
+    return {
+        "name": name,
+        "type": "event",
+        "anonymous": False,
+        "inputs": [
+            {"name": "from", "type": "address", "indexed": True},
+            {"name": "to", "type": "address", "indexed": True},
+            {"name": "value", "type": "uint256", "indexed": False},
+        ],
+    }
+
+
+def test_function_signature_lookup_does_not_collide_with_underscore_name(w3):
+    # USDT (0xdAC17F958D2ee523a2206206994597C13D831ec7) exposes both.
+    contract = w3.eth.contract(
+        abi=[_supply_function("totalSupply"), _supply_function("_totalSupply")]
+    )
+
+    assert contract.functions["totalSupply()"]().selector == "0x18160ddd"
+    assert contract.functions["totalSupply"]().selector == "0x18160ddd"
+    assert contract.functions.totalSupply().selector == "0x18160ddd"
+
+    assert contract.functions["_totalSupply()"]().selector == "0x3eaaf86b"
+    assert contract.functions["_totalSupply"]().selector == "0x3eaaf86b"
+    assert contract.functions._totalSupply().selector == "0x3eaaf86b"
+
+    encoded = [fn().selector for fn in contract.functions]
+    assert encoded.count("0x18160ddd") == 1
+    assert encoded.count("0x3eaaf86b") == 1
+    assert {fn.signature for fn in contract.all_functions()} == {
+        "totalSupply()",
+        "_totalSupply()",
+    }
+
+
+def test_event_signature_lookup_does_not_collide_with_underscore_name(w3):
+    contract = w3.eth.contract(
+        abi=[_transfer_event("Transfer"), _transfer_event("_Transfer")]
+    )
+    plain = "Transfer(address,address,uint256)"
+    underscored = "_Transfer(address,address,uint256)"
+
+    by_signature = contract.events[plain]
+    by_underscore_signature = contract.events[underscored]
+    assert by_signature.signature == plain
+    assert by_signature.name == "Transfer"
+    assert (
+        by_signature.topic
+        == "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
+    )
+    assert by_underscore_signature.signature == underscored
+    assert by_underscore_signature.name == "_Transfer"
+    assert (
+        by_underscore_signature.topic
+        == "0xe156b1b6735c69d856fb922554b4fb7420f470e899a3dc4e8cff66f6bb8a8f77"
+    )
+
+    assert contract.events["Transfer"].signature == plain
+    assert contract.events.Transfer.signature == plain
+    assert contract.events["_Transfer"].signature == underscored
+    assert contract.events._Transfer.signature == underscored
+
+    signatures = [event.signature for event in contract.events]
+    assert signatures.count(plain) == 1
+    assert signatures.count(underscored) == 1

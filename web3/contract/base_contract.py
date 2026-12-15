@@ -446,6 +446,21 @@ class BaseContractEvent:
             filter_builder.args[arg].match_single(value)
 
 
+# A leading space is not valid in a Solidity identifier, so a function or event
+# name cannot overwrite this map.
+_ABI_SIGNATURE_FACTORIES = " abi-signature-factories"
+
+
+def _get_abi_signature_factory(owner: Any, signature: str) -> Any:
+    factories = owner.__dict__.get(_ABI_SIGNATURE_FACTORIES, {})
+    try:
+        return factories[signature]
+    except KeyError:
+        raise AttributeError(
+            f"{type(owner).__name__!r} object has no attribute {signature!r}"
+        ) from None
+
+
 class BaseContractEvents(Generic[TContractEvent]):
     """
     Class containing contract event objects
@@ -480,6 +495,7 @@ class BaseContractEvents(Generic[TContractEvent]):
         self.address = address
         self.contract_event_type = contract_event_type
         _events: Sequence[ABIEvent] = None
+        signature_factories: dict[str, TContractEvent] = {}
 
         if self.abi:
             _events = sorted(
@@ -500,12 +516,13 @@ class BaseContractEvents(Generic[TContractEvent]):
                 if event["name"] not in self.__dict__:
                     setattr(self, event["name"], event_factory)
 
-                # Set underscore prefixed event signature on instance
-                # Handles ambiguity in overloaded contract events
-                setattr(self, f"_{abi_signature}", event_factory)
+                # Full signature. An attribute named _{signature} collides with
+                # the signature of an event whose name starts with "_".
+                signature_factories[abi_signature] = event_factory
 
         if _events:
             self._events = _events
+            self.__dict__[_ABI_SIGNATURE_FACTORIES] = signature_factories
 
     def __hasattr__(self, event_name: str) -> bool:
         try:
@@ -534,10 +551,8 @@ class BaseContractEvents(Generic[TContractEvent]):
 
         if "(" not in event_name:
             event_name = _get_any_abi_signature_with_name(event_name, self._events)
-        else:
-            event_name = f"_{event_name}"
 
-        return super().__getattribute__(event_name)
+        return cast(TContractEvent, _get_abi_signature_factory(self, event_name))
 
     def __getitem__(self, event_name: str) -> TContractEvent:
         return getattr(self, event_name)
@@ -897,6 +912,7 @@ class BaseContractFunctions(Generic[TContractFn]):
         self.w3 = w3
         self.address = address
         _functions: Sequence[ABIFunction] = None
+        signature_factories: dict[str, TContractFn] = {}
 
         if self.abi:
             # Function with least number of inputs is first
@@ -922,12 +938,13 @@ class BaseContractFunctions(Generic[TContractFn]):
                 if func["name"] not in self.__dict__:
                     setattr(self, func["name"], function_factory)
 
-                # Set function signature on instance
-                # Handles ambiguity in overloaded contract functions
-                setattr(self, f"_{abi_signature}", function_factory)
+                # Full signature. An attribute named _{signature} collides with
+                # the signature of a function whose name starts with "_".
+                signature_factories[abi_signature] = function_factory
 
         if _functions:
             self._functions = _functions
+            self.__dict__[_ABI_SIGNATURE_FACTORIES] = signature_factories
 
     def __hasattr__(self, function_name: str) -> bool:
         try:
@@ -965,12 +982,8 @@ class BaseContractFunctions(Generic[TContractFn]):
             function_name = _get_any_abi_signature_with_name(
                 function_name, self._functions
             )
-        else:
-            function_name = f"_{function_name}"
 
-        return super().__getattribute__(
-            function_name,
-        )
+        return cast(TContractFn, _get_abi_signature_factory(self, function_name))
 
     def __getitem__(self, function_name: str) -> TContractFn:
         return getattr(self, function_name)
