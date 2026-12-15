@@ -198,17 +198,31 @@ def is_dynamic_sized_type(type_str: TypeStr) -> bool:
     return abi_type.is_dynamic
 
 
+def is_reference_type(type_str: TypeStr) -> bool:
+    """
+    Indexed reference types (``string``, ``bytes``, arrays and structs) are
+    stored as the keccak256 of their encoding, even when statically sized.
+    """
+    abi_type = grammar.parse(type_str)
+    return (
+        abi_type.is_dynamic
+        or abi_type.is_array
+        or isinstance(abi_type, grammar.TupleType)
+    )
+
+
 @to_tuple
 def get_event_abi_types_for_decoding(
     event_inputs: Sequence[ABIComponent | ABIComponentIndexed],
 ) -> Iterable[TypeStr]:
     """
-    Event logs use the `keccak(value)` for indexed inputs of type `bytes` or
-    `string`.  Because of this we need to modify the types so that we can
-    decode the log entries using the correct types.
+    Event logs use the `keccak(value)` for indexed reference types (``bytes``,
+    ``string``, arrays and structs). Value types are stored directly. Because
+    of this we need to modify the types so that we can decode the log entries
+    using the correct types.
     """
     for input_abi in event_inputs:
-        if input_abi.get("indexed") and is_dynamic_sized_type(input_abi["type"]):
+        if input_abi.get("indexed") and is_reference_type(collapse_if_tuple(input_abi)):
             yield "bytes32"
         else:
             yield collapse_if_tuple(input_abi)

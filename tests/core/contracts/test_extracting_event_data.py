@@ -6,6 +6,7 @@ from eth_abi.exceptions import (
     InsufficientDataBytes,
 )
 from eth_utils import (
+    event_abi_to_log_topic,
     is_same_address,
 )
 from eth_utils.toolz import (
@@ -430,6 +431,123 @@ def test_dynamic_length_argument_extraction(
     assert event_data["transactionIndex"] == txn_receipt["transactionIndex"]
     assert is_same_address(event_data["address"], emitter.address)
     assert event_data["event"] == "LogDynamicArgs"
+
+
+@pytest.mark.parametrize(
+    "event_abi,topic,arg_name",
+    (
+        pytest.param(
+            {
+                "anonymous": False,
+                "type": "event",
+                "name": "IndexedWord",
+                "inputs": [
+                    {
+                        "indexed": True,
+                        "name": "w",
+                        "type": "tuple",
+                        "internalType": "struct Word",
+                        "components": [
+                            {
+                                "name": "x",
+                                "type": "uint256",
+                                "internalType": "uint256",
+                            }
+                        ],
+                    }
+                ],
+            },
+            # emitted by solc 0.8.24 for `emit IndexedWord(Word(42))`
+            "0xbeced09521047d05b8960b7e7bcc1d1292cf3e4b2a6b63f48335cbde5f7545d2",
+            "w",
+            id="static-struct-uint256",
+        ),
+        pytest.param(
+            {
+                "anonymous": False,
+                "type": "event",
+                "name": "IndexedOne",
+                "inputs": [
+                    {
+                        "indexed": True,
+                        "name": "a",
+                        "type": "uint256[1]",
+                        "internalType": "uint256[1]",
+                    }
+                ],
+            },
+            # emitted by solc 0.8.24 for `emit IndexedOne([uint256(42)])`
+            "0xbeced09521047d05b8960b7e7bcc1d1292cf3e4b2a6b63f48335cbde5f7545d2",
+            "a",
+            id="uint256[1]",
+        ),
+        pytest.param(
+            {
+                "anonymous": False,
+                "type": "event",
+                "name": "IndexedThree",
+                "inputs": [
+                    {
+                        "indexed": True,
+                        "name": "a",
+                        "type": "uint256[3]",
+                        "internalType": "uint256[3]",
+                    }
+                ],
+            },
+            # emitted by solc 0.8.24 for `emit IndexedThree([uint256(1), 2, 3])`
+            "0x6e0c627900b24bd432fe7b1f713f1b0744091a646a9fe4a65a18dfed21f2949c",
+            "a",
+            id="uint256[3]",
+        ),
+        pytest.param(
+            {
+                "anonymous": False,
+                "type": "event",
+                "name": "IndexedPair",
+                "inputs": [
+                    {
+                        "indexed": True,
+                        "name": "p",
+                        "type": "tuple",
+                        "internalType": "struct Pair",
+                        "components": [
+                            {
+                                "name": "x",
+                                "type": "uint256",
+                                "internalType": "uint256",
+                            },
+                            {
+                                "name": "y",
+                                "type": "address",
+                                "internalType": "address",
+                            },
+                        ],
+                    }
+                ],
+            },
+            # keccak256(abi.encode(Pair(1, address(1))))
+            "0xcc69885fda6bcc1a4ace058b4a62bf5e179ea78fd58a1ccd71c22cc9b688792f",
+            "p",
+            id="static-struct-uint256-address",
+        ),
+    ),
+)
+def test_indexed_static_reference_types_decode_as_topic(w3, event_abi, topic, arg_name):
+    log_entry = {
+        "topics": [event_abi_to_log_topic(event_abi), topic],
+        "data": "0x",
+        "logIndex": 0,
+        "transactionIndex": 0,
+        "transactionHash": "0x" + "11" * 32,
+        "address": "0x0000000000000000000000000000000000000002",
+        "blockHash": "0x" + "22" * 32,
+        "blockNumber": 1,
+    }
+
+    event_data = get_event_data(w3.codec, event_abi, log_entry)
+
+    assert event_data["args"][arg_name] == bytes.fromhex(topic[2:])
 
 
 def test_argument_extraction_strict_bytes_types(
