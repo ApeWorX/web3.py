@@ -242,17 +242,13 @@ provider instance, which takes a
 :class:`~web3.providers.rpc.utils.ExceptionRetryConfiguration` class as its value.
 
 A request is retried when its method is in ``method_allowlist`` (a batch request only
-when all of its methods are), and it fails with one of ``errors``. Errors that carry an
-HTTP status, such as ``requests.HTTPError`` and ``aiohttp.ClientResponseError``, are
-only retried when the status is in ``retry_status_codes``: by default
-``429 Too Many Requests`` and ``503 Service Unavailable``. Connection errors and
-timeouts are retried regardless of ``retry_status_codes``.
+when all of its methods are), and it fails with one of ``errors``. The wait after
+failed attempt ``n`` (starting at ``0``) is ``backoff_factor * backoff_multiplier ** n``,
+which is exponential backoff starting at ``backoff_factor`` seconds.
 
-The wait after failed attempt ``n`` (starting at ``0``) is
-``backoff_factor * backoff_multiplier ** n``, capped at ``max_delay``. When
-``respect_retry_after`` is set and the response has a ``Retry-After`` header (in
-seconds or as an HTTP-date), the wait is at least that long, also capped at
-``max_delay``. Finally, a random amount between ``0`` and ``jitter`` seconds is added.
+By default every HTTP error status is retried and the ``Retry-After`` header is
+ignored. To retry only rate-limit statuses and honor ``Retry-After``, see
+:ref:`http_retry_rate_limits`.
 
 .. py:class:: web3.providers.rpc.utils.ExceptionRetryConfiguration
 
@@ -274,25 +270,30 @@ seconds or as an HTTP-date), the wait is at least that long, also capped at
     .. py:attribute:: method_allowlist
 
         A list of retryable methods, or method prefixes such as ``"admin"``. The
-        default is an in-house list of deemed-safe-to-retry methods. Use ``["*"]`` to
-        retry every method.
+        default is an in-house list of deemed-safe-to-retry methods. ``["*"]`` retries
+        every method, including ones that are not safe to repeat, such as
+        ``eth_sendTransaction`` on a node that signs for you. Only use it if you know
+        the methods you call are safe.
 
     .. py:attribute:: retry_status_codes
 
-        The HTTP statuses to retry. The default is ``(429, 503)``. Set to ``None`` to
-        retry every error in ``errors`` regardless of its status, which was the
-        behavior before this option existed.
+        The HTTP statuses to retry. Errors that carry a status, such as
+        ``requests.HTTPError`` and ``aiohttp.ClientResponseError``, are only retried when
+        it is in this sequence; errors without one, such as timeouts, always are. The
+        default is ``None``: every status is retried. Raises
+        :class:`~web3.exceptions.RetriesExhausted` instead of the original error when
+        set and all attempts fail with one of these statuses.
 
     .. py:attribute:: respect_retry_after
 
-        Whether to wait at least as long as a ``Retry-After`` response header asks,
-        up to ``max_delay``. The default is ``True``.
+        Whether to wait at least as long as a ``Retry-After`` response header asks (in
+        seconds or as an HTTP-date), up to ``max_delay``. The default is ``False``.
+        Requires ``max_delay``.
 
     .. py:attribute:: max_delay
 
         The longest single wait, in seconds, including one requested by
-        ``Retry-After``. The default is 30, the same as the default request timeout.
-        ``None`` means no cap, which requires ``respect_retry_after=False``.
+        ``Retry-After``. The default is ``None``: no cap.
 
     .. py:attribute:: jitter
 
@@ -302,17 +303,21 @@ seconds or as an HTTP-date), the wait is at least that long, also capped at
 
         How much the wait grows after each failed attempt. The default is 2.
 
-When every attempt fails with a status in ``retry_status_codes``, the provider raises
-:class:`~web3.exceptions.RetriesExhausted`, with the ``attempts``, ``method``,
-``status_code`` and ``retry_after`` of the last attempt and the last error as its
-``__cause__``. Any other final error is raised as is.
+    .. py:attribute:: already_known_is_success
+
+        Whether a retried ``eth_sendRawTransaction`` that the node answers with
+        "already known" counts as a success. The default is ``False``. See
+        :ref:`http_retry_send_raw_transaction`.
+
+    .. py:classmethod:: with_rate_limit_handling(errors, **kwargs)
+
+        Returns a configuration with the settings from
+        :ref:`http_retry_rate_limits`. Any keyword argument overrides its field.
 
 .. code-block:: python
 
     from web3 import Web3, HTTPProvider
     from web3.providers.rpc.utils import (
-        DEFAULT_MAX_DELAY,
-        DEFAULT_RETRY_STATUS_CODES,
         REQUEST_RETRY_ALLOWLIST,
         ExceptionRetryConfiguration,
     )
@@ -332,16 +337,12 @@ When every attempt fails with a status in ``retry_status_codes``, the provider r
             # an in-house default list of retryable methods
             method_allowlist=REQUEST_RETRY_ALLOWLIST,
 
-            # (429, 503)
-            retry_status_codes=DEFAULT_RETRY_STATUS_CODES,
-
-            respect_retry_after=True,
-
-            # 30 seconds
-            max_delay=DEFAULT_MAX_DELAY,
-
+            retry_status_codes=None,
+            respect_retry_after=False,
+            max_delay=None,
             jitter=0.0,
             backoff_multiplier=2.0,
+            already_known_is_success=False,
         ),
     ))
 
@@ -349,9 +350,6 @@ For the different http providers, ``DEFAULT_EXCEPTIONS`` is defined as:
 
 - ``HTTPProvider``: ``(requests.ConnectionError, requests.HTTPError, requests.Timeout)``
 - ``AsyncHTTPProvider``: ``(aiohttp.ClientError, asyncio.TimeoutError)``
-
-To retry every HTTP error status and ignore ``Retry-After``, as before these options
-existed, use ``retry_status_codes=None, respect_retry_after=False, max_delay=None``.
 
 Setting ``exception_retry_configuration`` to ``None`` will disable retries for the
 provider instance.
@@ -362,16 +360,88 @@ provider instance.
 
     w3 = Web3(HTTPProvider(endpoint_uri="...", exception_retry_configuration=None))
 
+.. _http_retry_rate_limits:
+
+Opting into rate-limit handling
+'''''''''''''''''''''''''''''''
+
+RPC services answer requests over their rate limit with ``429 Too Many Requests``, and
+overloaded ones with ``503 Service Unavailable``, usually with a ``Retry-After`` header.
+The defaults above retry those with a total wait of under two seconds, and retry
+statuses that will not go away, such as ``400``. To handle rate limits instead, use
+``ExceptionRetryConfiguration.with_rate_limit_handling`` with the errors for your
+provider:
+
+.. code-block:: python
+
+    import aiohttp
+    import requests
+    from web3 import AsyncHTTPProvider, AsyncWeb3, HTTPProvider, Web3
+    from web3.providers.rpc.utils import ExceptionRetryConfiguration
+
+    w3 = Web3(HTTPProvider(
+        endpoint_uri="...",
+        exception_retry_configuration=ExceptionRetryConfiguration.with_rate_limit_handling(
+            errors=(
+                requests.ConnectionError,
+                requests.HTTPError,
+                requests.Timeout,
+            ),
+        ),
+    ))
+
+    async_w3 = AsyncWeb3(AsyncHTTPProvider(
+        endpoint_uri="...",
+        exception_retry_configuration=ExceptionRetryConfiguration.with_rate_limit_handling(
+            errors=(aiohttp.ClientError, TimeoutError),
+            retries=8,  # any field can be overridden
+        ),
+    ))
+
+This is the same as setting:
+
+.. code-block:: python
+
+    ExceptionRetryConfiguration(
+        errors=errors,
+        retry_status_codes=(429, 503),  # DEFAULT_RETRY_STATUS_CODES
+        respect_retry_after=True,
+        max_delay=30.0,  # DEFAULT_MAX_DELAY
+        jitter=0.25,  # DEFAULT_JITTER
+        already_known_is_success=True,
+    )
+
+With it:
+
+- Only ``429`` and ``503`` responses are retried, so ``500``, ``502``, ``504`` and the
+  ``4xx`` statuses fail immediately. Add them to ``retry_status_codes`` to retry them
+  too. Timeouts and connection errors in ``errors`` are still retried.
+- A ``Retry-After`` header is honored, as seconds or an HTTP-date, and never longer
+  than ``max_delay``. 30 seconds is the default HTTP request timeout and a typical
+  upper bound for a short-term rate limit. A longer ``Retry-After`` usually means a
+  quota that a retry loop will not outwait.
+- ``jitter`` spreads out clients that were limited at the same moment.
+- When all attempts fail with one of these statuses, the provider raises
+  :class:`~web3.exceptions.RetriesExhausted`, with the ``attempts``, ``method``,
+  ``status_code`` and ``retry_after`` of the last attempt and the last error as its
+  ``__cause__``. It is a ``Web3Exception``, not a ``requests.HTTPError`` or
+  ``aiohttp.ClientResponseError``. Other final errors are raised as is.
+
+Batch requests are retried like single requests. A batch is retried only when all of
+its methods are in ``method_allowlist``, and the whole batch is sent again.
+
+.. _http_retry_send_raw_transaction:
+
 Retrying ``eth_sendRawTransaction``
 '''''''''''''''''''''''''''''''''''
 
 ``eth_sendRawTransaction`` is in the default allowlist. Sending the same signed
 transaction again cannot execute it twice, but if an attempt that failed (for example
 with a ``503`` or a timeout) had in fact reached the node, the retry gets an error
-saying the node already has the transaction. On a retried attempt only, the provider
-turns these errors into a successful result holding the transaction hash (the
-``keccak`` of the raw transaction). The whole error message must be one of, ignoring
-case:
+saying the node already has the transaction. With ``already_known_is_success=True``,
+on a retried attempt only, the provider turns that error into a successful result
+holding the transaction hash (the ``keccak`` of the raw transaction). The whole error
+message must be one of, ignoring case:
 
 - ``already known`` (geth, reth, erigon)
 - ``alreadyknown`` (Nethermind)
@@ -382,7 +452,6 @@ case:
 Other errors, such as ``nonce too low``, are returned unchanged. Blob transactions are
 never converted, because their raw form includes the blob sidecar, which is not part of
 the transaction hash.
-
 
 
 Managers

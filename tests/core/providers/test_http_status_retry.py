@@ -31,6 +31,7 @@ from pydantic import (
 )
 import requests
 from requests.exceptions import (
+    ConnectionError as RequestsConnectionError,
     HTTPError,
     Timeout,
 )
@@ -44,6 +45,7 @@ from web3.exceptions import (
     Web3Exception,
 )
 from web3.providers.rpc.utils import (
+    DEFAULT_JITTER,
     DEFAULT_MAX_DELAY,
     DEFAULT_RETRY_STATUS_CODES,
     ExceptionRetryConfiguration,
@@ -119,6 +121,14 @@ def async_responder(*outcomes):
 
 
 def config(**kwargs):
+    # Opted in to rate-limit handling, without jitter to keep delays exact.
+    kwargs.setdefault("errors", (ConnectionError, HTTPError, Timeout))
+    kwargs.setdefault("retries", RETRY_COUNT)
+    kwargs.setdefault("jitter", 0.0)
+    return ExceptionRetryConfiguration.with_rate_limit_handling(**kwargs)
+
+
+def legacy_config(**kwargs):
     kwargs.setdefault("errors", (ConnectionError, HTTPError, Timeout))
     kwargs.setdefault("retries", RETRY_COUNT)
     return ExceptionRetryConfiguration(**kwargs)
@@ -148,13 +158,34 @@ def sleeps(mock):
 # -- configuration -- #
 
 
-def test_defaults():
+def test_defaults_keep_legacy_behavior():
     cfg = ExceptionRetryConfiguration(errors=())
+    assert cfg.retry_status_codes is None
+    assert cfg.respect_retry_after is False
+    assert cfg.max_delay is None
+    assert cfg.jitter == 0.0
+    assert cfg.backoff_multiplier == 2.0
+    assert cfg.already_known_is_success is False
+
+
+def test_with_rate_limit_handling():
+    cfg = ExceptionRetryConfiguration.with_rate_limit_handling(errors=(Timeout,))
+    assert cfg.errors == (Timeout,)
     assert cfg.retry_status_codes == DEFAULT_RETRY_STATUS_CODES == (429, 503)
     assert cfg.respect_retry_after is True
     assert cfg.max_delay == DEFAULT_MAX_DELAY == 30.0
-    assert cfg.jitter == 0.0
-    assert cfg.backoff_multiplier == 2.0
+    assert cfg.jitter == DEFAULT_JITTER == 0.25
+    assert cfg.already_known_is_success is True
+    assert cfg.retries == 5
+    assert cfg.backoff_factor == 0.125
+
+
+def test_with_rate_limit_handling_overrides():
+    cfg = ExceptionRetryConfiguration.with_rate_limit_handling(
+        errors=(Timeout,), retries=2, max_delay=5, already_known_is_success=False
+    )
+    assert (cfg.retries, cfg.max_delay, cfg.already_known_is_success) == (2, 5, False)
+    assert cfg.retry_status_codes == (429, 503)
 
 
 @pytest.mark.parametrize(
@@ -244,7 +275,7 @@ def test_default_statuses_retried(sleep, status):
 
 @pytest.mark.parametrize("status", (400, 404, 500, 502, 504))
 def test_other_statuses_not_retried(sleep, status):
-    provider = HTTPProvider()
+    provider = HTTPProvider(exception_retry_configuration=config())
     with patch(SYNC_POST, side_effect=http_error(status)) as post:
         with pytest.raises(HTTPError):
             provider.make_request(RPCEndpoint("eth_chainId"), [])
@@ -486,7 +517,7 @@ async def test_async_default_statuses_retried(async_sleep, status):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status", (400, 500, 502, 504))
 async def test_async_other_statuses_not_retried(async_sleep, status):
-    provider = AsyncHTTPProvider()
+    provider = AsyncHTTPProvider(exception_retry_configuration=async_config())
     with patch(ASYNC_POST, side_effect=client_error(status)) as mock:
         with pytest.raises(aiohttp.ClientResponseError):
             await provider.make_request(RPCEndpoint("eth_chainId"), [])
@@ -609,7 +640,7 @@ def server_factory():
 
 def test_server_batch_honors_retry_after(server_factory, sleep):
     server = server_factory()
-    provider = HTTPProvider(server.uri)
+    provider = HTTPProvider(server.uri, exception_retry_configuration=config())
     batch = [(RPCEndpoint("eth_chainId"), []), (RPCEndpoint("eth_blockNumber"), [])]
     assert len(provider.make_batch_request(batch)) == 2
     assert len(server.requests) == 3
@@ -620,7 +651,9 @@ def test_server_batch_honors_retry_after(server_factory, sleep):
 async def test_async_server_batch_honors_retry_after(server_factory, async_sleep):
     when = datetime.now(timezone.utc) + timedelta(seconds=20)
     server = server_factory(status=503, retry_after=format_datetime(when, True))
-    provider = AsyncHTTPProvider(server.uri)
+    provider = AsyncHTTPProvider(
+        server.uri, exception_retry_configuration=async_config()
+    )
     batch = [(RPCEndpoint("eth_chainId"), []), (RPCEndpoint("eth_blockNumber"), [])]
     try:
         assert len(await provider.make_batch_request(batch)) == 2
@@ -628,3 +661,103 @@ async def test_async_server_batch_honors_retry_after(server_factory, async_sleep
         await provider.disconnect()
     assert len(server.requests) == 3
     assert all(18 < delay <= 20 for delay in sleeps(async_sleep))
+
+
+# -- defaults keep the legacy behavior -- #
+
+
+@pytest.mark.parametrize("status", (400, 429, 500, 503))
+def test_legacy_default_retries_every_status_and_raises_original(sleep, status):
+    provider = HTTPProvider()
+    error = http_error(status, {"Retry-After": "30"})
+    with patch(SYNC_POST, side_effect=error) as post:
+        with pytest.raises(HTTPError) as info:
+            provider.make_request(RPCEndpoint("eth_chainId"), [])
+    assert info.value is error
+    assert post.call_count == 5
+    assert sleeps(sleep) == [0.125, 0.25, 0.5, 1.0]
+
+
+@pytest.mark.parametrize("error", (RequestsConnectionError, Timeout))
+def test_legacy_default_retries_connection_errors_and_timeouts(sleep, error):
+    with patch(SYNC_POST, side_effect=error) as post:
+        with pytest.raises(error):
+            HTTPProvider().make_request(RPCEndpoint("eth_chainId"), [])
+    assert post.call_count == 5
+
+
+def test_legacy_retries_below_one_makes_one_attempt(sleep):
+    provider = HTTPProvider(exception_retry_configuration=legacy_config(retries=0))
+    with patch(SYNC_POST, side_effect=http_error(429)) as post:
+        with pytest.raises(HTTPError):
+            provider.make_request(RPCEndpoint("eth_chainId"), [])
+    assert post.call_count == 1
+
+
+def test_legacy_default_send_raw_transaction_error_is_not_rewritten(sleep):
+    provider = HTTPProvider(exception_retry_configuration=legacy_config())
+    outcomes = (http_error(503), rpc_error("already known"))
+    with patch(SYNC_POST, side_effect=responder(*outcomes)):
+        response = provider.make_request(
+            RPCEndpoint("eth_sendRawTransaction"), [RAW_TX]
+        )
+    assert response["error"]["message"] == "already known"
+
+
+def test_already_known_flag_off_with_rate_limit_handling(sleep):
+    provider = HTTPProvider(
+        exception_retry_configuration=config(already_known_is_success=False)
+    )
+    outcomes = (http_error(503), rpc_error("already known"))
+    with patch(SYNC_POST, side_effect=responder(*outcomes)):
+        response = provider.make_request(
+            RPCEndpoint("eth_sendRawTransaction"), [RAW_TX]
+        )
+    assert response["error"]["message"] == "already known"
+
+
+def test_legacy_batch_retried_on_errors_that_raise_anyway(sleep):
+    provider = HTTPProvider(exception_retry_configuration=legacy_config())
+    batch = [(RPCEndpoint("eth_chainId"), []), (RPCEndpoint("eth_blockNumber"), [])]
+    with patch(SYNC_POST, side_effect=responder(http_error(500), result())) as post:
+        assert len(provider.make_batch_request(batch)) == 2
+    assert post.call_count == 2
+
+    with patch(SYNC_POST, side_effect=http_error(500)) as post:
+        with pytest.raises(HTTPError):
+            provider.make_batch_request(batch)
+    assert post.call_count == RETRY_COUNT
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", (400, 429, 500, 503))
+async def test_async_legacy_default_retries_every_status_and_raises_original(
+    async_sleep, status
+):
+    provider = AsyncHTTPProvider()
+    error = client_error(status, {"Retry-After": "30"})
+    with patch(ASYNC_POST, side_effect=error) as mock:
+        with pytest.raises(aiohttp.ClientResponseError) as info:
+            await provider.make_request(RPCEndpoint("eth_chainId"), [])
+    assert info.value is error
+    assert mock.call_count == 5
+    assert sleeps(async_sleep) == [0.125, 0.25, 0.5, 1.0]
+
+
+@pytest.mark.asyncio
+async def test_async_legacy_batch_and_send_raw_transaction(async_sleep):
+    provider = AsyncHTTPProvider(
+        exception_retry_configuration=legacy_config(errors=(aiohttp.ClientError,))
+    )
+    batch = [(RPCEndpoint("eth_chainId"), []), (RPCEndpoint("eth_blockNumber"), [])]
+    post = async_responder(client_error(500), result())
+    with patch(ASYNC_POST, side_effect=post) as mock:
+        assert len(await provider.make_batch_request(batch)) == 2
+    assert mock.call_count == 2
+
+    post = async_responder(client_error(503), rpc_error("already known"))
+    with patch(ASYNC_POST, side_effect=post):
+        response = await provider.make_request(
+            RPCEndpoint("eth_sendRawTransaction"), [RAW_TX]
+        )
+    assert response["error"]["message"] == "already known"

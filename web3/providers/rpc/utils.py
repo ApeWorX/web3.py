@@ -87,6 +87,9 @@ DEFAULT_RETRY_STATUS_CODES: tuple[int, ...] = (429, 503)
 DEFAULT_MAX_DELAY = 30.0
 """Seconds. Matches the default HTTP request timeout."""
 
+DEFAULT_JITTER = 0.25
+"""Seconds. Used by ``ExceptionRetryConfiguration.with_rate_limit_handling``."""
+
 # Messages nodes return when they already hold a transaction, matched against the
 # whole (lowercased, stripped) error message: geth/reth/erigon ("already known"),
 # older geth ("known transaction: <hash>"), Besu ("known transaction"), Nethermind
@@ -234,7 +237,8 @@ def _get_already_known_hash(
 class ExceptionRetryConfiguration(BaseModel):
     """
     How HTTP providers retry failed requests. See the "Retry Requests for HTTP
-    Providers" docs for the meaning and defaults of each field.
+    Providers" docs for the meaning and defaults of each field. The defaults keep the
+    behavior from before the status, delay and known-transaction fields existed.
     """
 
     errors: Sequence[type[BaseException]]
@@ -246,6 +250,7 @@ class ExceptionRetryConfiguration(BaseModel):
     max_delay: float | None
     jitter: float
     backoff_multiplier: float
+    already_known_is_success: bool
 
     def __init__(
         self,
@@ -254,11 +259,12 @@ class ExceptionRetryConfiguration(BaseModel):
         backoff_factor: float = 0.125,
         method_allowlist: Sequence[str] = None,
         *,
-        retry_status_codes: Sequence[int] | None = DEFAULT_RETRY_STATUS_CODES,
-        respect_retry_after: bool = True,
-        max_delay: float | None = DEFAULT_MAX_DELAY,
+        retry_status_codes: Sequence[int] | None = None,
+        respect_retry_after: bool = False,
+        max_delay: float | None = None,
         jitter: float = 0.0,
         backoff_multiplier: float = 2.0,
+        already_known_is_success: bool = False,
     ):
         super().__init__(
             errors=errors,
@@ -270,7 +276,24 @@ class ExceptionRetryConfiguration(BaseModel):
             max_delay=max_delay,
             jitter=jitter,
             backoff_multiplier=backoff_multiplier,
+            already_known_is_success=already_known_is_success,
         )
+
+    @classmethod
+    def with_rate_limit_handling(
+        cls, errors: Sequence[type[BaseException]], **kwargs: Any
+    ) -> "ExceptionRetryConfiguration":
+        """
+        Opt in to rate-limit handling: retry 429/503, honor ``Retry-After`` up to
+        ``DEFAULT_MAX_DELAY``, add jitter, and treat "already known" as success for a
+        retried ``eth_sendRawTransaction``. ``kwargs`` override any field.
+        """
+        kwargs.setdefault("retry_status_codes", DEFAULT_RETRY_STATUS_CODES)
+        kwargs.setdefault("respect_retry_after", True)
+        kwargs.setdefault("max_delay", DEFAULT_MAX_DELAY)
+        kwargs.setdefault("jitter", DEFAULT_JITTER)
+        kwargs.setdefault("already_known_is_success", True)
+        return cls(errors=errors, **kwargs)
 
     @model_validator(mode="after")
     def _validate_delays(self) -> "ExceptionRetryConfiguration":

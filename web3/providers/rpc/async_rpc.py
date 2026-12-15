@@ -167,7 +167,11 @@ class AsyncHTTPProvider(AsyncJSONBaseProvider):
                 attempt += 1
                 continue
 
-            if attempt and "eth_sendRawTransaction" in methods:
+            if (
+                attempt
+                and config.already_known_is_success
+                and "eth_sendRawTransaction" in methods
+            ):
                 # The node may have accepted the transaction on a failed attempt.
                 return resolve_already_known_transactions(request_data, response)
 
