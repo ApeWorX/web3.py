@@ -73,7 +73,7 @@ class Timeout(Exception):
     def start(self) -> None:
         if self.is_running is not None:
             raise Web3ValueError("Timeout has already been started")
-        self.begun_at = time.time()
+        self.begun_at = time.monotonic()
         self.is_running = True
 
     def check(self) -> None:
@@ -83,7 +83,7 @@ class Timeout(Exception):
             raise Web3ValueError("Timeout has already been cancelled")
         elif self.seconds is None:
             return
-        elif time.time() > self.expire_at:
+        elif time.monotonic() > self.expire_at:
             self.is_running = False
             if isinstance(self.exception, type):
                 raise self.exception(str(self))
