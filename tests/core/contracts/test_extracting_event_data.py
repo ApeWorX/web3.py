@@ -6,6 +6,7 @@ from eth_abi.exceptions import (
     InsufficientDataBytes,
 )
 from eth_utils import (
+    event_abi_to_log_topic,
     is_same_address,
 )
 from eth_utils.toolz import (
@@ -1332,3 +1333,91 @@ def test_receipt_processing_catches_insufficientdatabytes_error_by_default(
     with pytest.raises(InsufficientDataBytes):
         returned_log = event_instance.process_receipt(txn_receipt_dict, errors=STRICT)
         assert len(returned_log) == 0
+
+
+def _log_for_event(w3, event_abi, arg_types, arg_values, indexed_count=0):
+    signature = event_abi_to_log_topic(event_abi)
+    indexed_values = arg_values[:indexed_count]
+    data_values = arg_values[indexed_count:]
+    data_types = arg_types[indexed_count:]
+    indexed_types = arg_types[:indexed_count]
+    topics = [signature]
+    for indexed_type, indexed_value in zip(indexed_types, indexed_values):
+        topics.append(w3.codec.encode([indexed_type], [indexed_value]))
+    data = w3.codec.encode(data_types, list(data_values)) if data_types else b""
+    return {
+        "topics": topics,
+        "data": data,
+        "logIndex": 1131,
+        "transactionIndex": 0,
+        "transactionHash": (
+            "0x6b92ed39461466c8a354586398d72f900fd276280cde9f70f34a6e87bc15f71f"
+        ),
+        "address": w3.eth.accounts[0],
+        "blockHash": "0x" + "11" * 32,
+        "blockNumber": 1,
+    }
+
+
+def test_get_event_data_keeps_two_unnamed_params(w3):
+    # DomainUpdated(string,string) on 0xf4b3... drops the first string when both
+    # params are unnamed, because the decoded args are stored in a dict.
+    event_abi = {
+        "anonymous": False,
+        "inputs": [
+            {"indexed": False, "name": "", "type": "string"},
+            {"indexed": False, "name": "", "type": "string"},
+        ],
+        "name": "DomainUpdated",
+        "type": "event",
+    }
+    values = ("https://hesenexinvest.com/", "hesenexinvest.com")
+    log_entry = _log_for_event(w3, event_abi, ["string", "string"], values)
+    event_data = get_event_data(w3.codec, event_abi, log_entry)
+
+    assert event_data["args"] == {"_0": values[0], "_1": values[1]}
+    assert event_data["event"] == "DomainUpdated"
+    assert event_data["logIndex"] == 1131
+
+    contract = w3.eth.contract(address=w3.eth.accounts[0], abi=[event_abi])
+    processed = contract.events.DomainUpdated().process_log(log_entry)
+    assert processed["args"] == event_data["args"]
+
+
+def test_get_event_data_keeps_duplicate_and_indexed_unnamed_params(w3):
+    duplicate_abi = {
+        "anonymous": False,
+        "inputs": [
+            {"indexed": False, "name": "value", "type": "uint256"},
+            {"indexed": False, "name": "value", "type": "uint256"},
+        ],
+        "name": "Dup",
+        "type": "event",
+    }
+    duplicate_log = _log_for_event(w3, duplicate_abi, ["uint256", "uint256"], (1, 2))
+    assert get_event_data(w3.codec, duplicate_abi, duplicate_log)["args"] == {
+        "value": 1,
+        "_1": 2,
+    }
+
+    indexed_abi = {
+        "anonymous": False,
+        "inputs": [
+            {"indexed": True, "name": "", "type": "address"},
+            {"indexed": True, "name": "", "type": "address"},
+        ],
+        "name": "BothIndexed",
+        "type": "event",
+    }
+    addresses = tuple(w3.eth.accounts[:2])
+    indexed_log = _log_for_event(
+        w3,
+        indexed_abi,
+        ["address", "address"],
+        addresses,
+        indexed_count=2,
+    )
+    assert get_event_data(w3.codec, indexed_abi, indexed_log)["args"] == {
+        "_0": addresses[0],
+        "_1": addresses[1],
+    }

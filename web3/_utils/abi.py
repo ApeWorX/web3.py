@@ -789,6 +789,30 @@ def build_strict_registry() -> ABIRegistry:
     return registry
 
 
+def _disambiguate_abi_names(names: Sequence[Any]) -> list[str]:
+    """
+    Give each ABI name a unique dict key.
+
+    Empty names and duplicates are replaced with ``_<index>``, the positional
+    name ``namedtuple(..., rename=True)`` assigns to those fields. Unique,
+    non-empty names are left unchanged. If ``_<index>`` is already used, the
+    next free positional key is chosen so a value is not dropped.
+    """
+    seen: set[str] = set()
+    resolved: list[str] = []
+    for index, name in enumerate(names):
+        key = name if isinstance(name, str) else ""
+        if key == "" or key in seen:
+            candidate = index
+            key = f"_{candidate}"
+            while key in seen:
+                candidate += 1
+                key = f"_{candidate}"
+        seen.add(key)
+        resolved.append(key)
+    return resolved
+
+
 def named_tree(
     abi: Iterable[
         (
@@ -804,7 +828,10 @@ def named_tree(
     """
     Convert function inputs/outputs or event data tuple to dict with names from ABI.
     """
-    names = [item["name"] for item in abi]
+    # dict(zip(...)) keeps one value per name. Empty and duplicate ABI names
+    # would drop every value but the last, so give those fields a positional key
+    # before building the dict. namedtuple(rename=True) uses the same ``_<index>``.
+    names = _disambiguate_abi_names([item["name"] for item in abi])
     items = [_named_subtree(*item) for item in zip(abi, data)]
 
     return dict(zip(names, items))
@@ -830,15 +857,16 @@ def _named_subtree(
         else:
             abi = cast(ABIComponent, abi)
 
-        names = [item["name"] for item in abi["components"]]
+        component_names = [item["name"] for item in abi["components"]]
+        names = _disambiguate_abi_names(component_names)
         items = [_named_subtree(*item) for item in zip(abi["components"], data)]
 
         if len(names) == len(data):
             return dict(zip(names, items))
         else:
             raise MismatchedABI(
-                f"ABI fields {names} has length {len(names)} but received "
-                f"data {data} with length {len(data)}"
+                f"ABI fields {component_names} has length {len(component_names)} "
+                f"but received data {data} with length {len(data)}"
             )
 
     return data

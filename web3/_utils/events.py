@@ -55,6 +55,7 @@ from eth_utils.toolz import (
 
 import web3
 from web3._utils.abi import (
+    _disambiguate_abi_names,
     exclude_indexed_event_inputs,
     get_indexed_event_inputs,
     map_abi_data,
@@ -272,12 +273,19 @@ def get_event_data(
         BASE_RETURN_NORMALIZERS, log_topic_types, decoded_topic_data
     )
 
-    event_args = dict(
-        itertools.chain(
-            zip(log_topic_names, normalized_topic_data),
-            named_log_data.items(),
-        )
+    # Indexed names never go through named_tree. Disambiguate them, then
+    # disambiguate again across topics and data so a positional key from one
+    # side cannot overwrite the other.
+    topic_names = _disambiguate_abi_names(list(log_topic_names))
+    data_pairs = list(named_log_data.items())
+    arg_names = _disambiguate_abi_names(
+        [*topic_names, *(name for name, _value in data_pairs)]
     )
+    arg_values = [
+        *normalized_topic_data,
+        *(value for _name, value in data_pairs),
+    ]
+    event_args = dict(zip(arg_names, arg_values))
 
     event_data = EventData(
         args=event_args,

@@ -5,6 +5,10 @@ from decimal import (
 )
 import json
 import re
+from unittest.mock import (
+    AsyncMock,
+    patch,
+)
 
 from eth_tester.exceptions import (
     TransactionFailed,
@@ -2533,3 +2537,116 @@ def test_async_functions_iterator(async_w3, async_math_contract):
         assert isinstance(fn, AsyncContractFunction)
         assert fn.name == expected_fn.name
         assert fn.fn_name == expected_fn.fn_name  # alias for name
+
+
+def _abi_with_outputs(outputs):
+    return [
+        {
+            "inputs": [],
+            "name": "read",
+            "outputs": outputs,
+            "stateMutability": "view",
+            "type": "function",
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    "outputs, types, values, fields",
+    (
+        (
+            [
+                {"name": "", "type": "uint256"},
+                {"name": "", "type": "uint256"},
+                {"name": "", "type": "uint256"},
+                {"name": "", "type": "uint256"},
+            ],
+            ["uint256", "uint256", "uint256", "uint256"],
+            (0, 0, 0, 250692566992581653284453820),
+            ("_0", "_1", "_2", "_3"),
+        ),
+        (
+            [
+                {"name": "", "type": "uint128"},
+                {"name": "", "type": "uint128"},
+            ],
+            ["uint128", "uint128"],
+            (1828101458, 784016919515915806),
+            ("_0", "_1"),
+        ),
+        (
+            [
+                {"name": "value", "type": "uint256"},
+                {"name": "value", "type": "uint256"},
+            ],
+            ["uint256", "uint256"],
+            (1, 2),
+            ("value", "_1"),
+        ),
+        (
+            [
+                {"name": "tokenBalance", "type": "uint256"},
+                {"name": "borrowBalance", "type": "uint256"},
+            ],
+            ["uint256", "uint256"],
+            (5, 6),
+            ("tokenBalance", "borrowBalance"),
+        ),
+    ),
+)
+def test_call_decode_tuples_keeps_every_output(w3, outputs, types, values, fields):
+    # No fixture contract returns several unnamed values. Mock eth_call so the
+    # decode_tuples path still runs through call_contract_function.
+    abi = _abi_with_outputs(outputs)
+    encoded = w3.codec.encode(types, list(values))
+    address = w3.eth.accounts[0]
+    plain = w3.eth.contract(address=address, abi=abi)
+    named = w3.eth.contract(address=address, abi=abi, decode_tuples=True)
+
+    with patch.object(w3.eth, "call", return_value=HexBytes(encoded)):
+        plain_result = plain.functions.read().call()
+        named_result = named.functions.read().call()
+
+    # eth_abi returns a list; a namedtuple still compares equal to the tuple.
+    assert tuple(plain_result) == values
+    assert named_result == values
+    assert named_result._fields == fields
+
+
+def test_call_decode_tuples_still_unwraps_single_unnamed_output(w3):
+    abi = _abi_with_outputs([{"name": "", "type": "uint256"}])
+    encoded = w3.codec.encode(["uint256"], [7])
+    contract = w3.eth.contract(
+        address=w3.eth.accounts[0],
+        abi=abi,
+        decode_tuples=True,
+    )
+    with patch.object(w3.eth, "call", return_value=HexBytes(encoded)):
+        assert contract.functions.read().call() == 7
+
+
+@pytest.mark.asyncio
+async def test_async_call_decode_tuples_keeps_unnamed_outputs(async_w3):
+    outputs = [
+        {"name": "", "type": "uint256"},
+        {"name": "", "type": "uint256"},
+        {"name": "", "type": "uint256"},
+        {"name": "", "type": "uint256"},
+    ]
+    values = (0, 0, 0, 250692566992581653284453820)
+    abi = _abi_with_outputs(outputs)
+    encoded = async_w3.codec.encode(["uint256"] * 4, list(values))
+    contract = async_w3.eth.contract(
+        address=async_w3.eth.default_account,
+        abi=abi,
+        decode_tuples=True,
+    )
+    with patch.object(
+        async_w3.eth,
+        "call",
+        new=AsyncMock(return_value=HexBytes(encoded)),
+    ):
+        result = await contract.functions.read().call()
+
+    assert result == values
+    assert result._fields == ("_0", "_1", "_2", "_3")
