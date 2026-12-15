@@ -147,3 +147,42 @@ def test_contract_abi_encoding_kwargs(w3, abi, method, expected, data):
         {"gas": 0, "nonce": 0, "to": "\x00" * 20}
     )
     assert rebuild_txn["data"] == data
+
+
+def test_decode_function_input_keeps_two_unnamed_inputs(w3):
+    abi = [
+        {
+            "constant": False,
+            "inputs": [
+                {"name": "", "type": "uint256"},
+                {"name": "", "type": "uint256"},
+            ],
+            "name": "write",
+            "outputs": [],
+            "payable": False,
+            "type": "function",
+        }
+    ]
+    contract = w3.eth.contract(abi=abi)
+    data = contract.encode_abi("write", [1, 2])
+    func, params = contract.decode_function_input(data)
+    assert func.name == "write"
+    assert params == {"_0": 1, "_1": 2}
+
+
+def test_decode_function_input_single_unnamed_input_keeps_empty_key(w3):
+    abi = [
+        {
+            "constant": False,
+            "inputs": [{"name": "", "type": "uint256"}],
+            "name": "write",
+            "outputs": [],
+            "payable": False,
+            "type": "function",
+        }
+    ]
+    contract = w3.eth.contract(abi=abi)
+    data = contract.encode_abi("write", [7])
+    func, params = contract.decode_function_input(data)
+    assert func.name == "write"
+    assert params == {"": 7}

@@ -2581,7 +2581,7 @@ def _abi_with_outputs(outputs):
             ],
             ["uint256", "uint256"],
             (1, 2),
-            ("value", "_1"),
+            ("_0", "_1"),
         ),
         (
             [

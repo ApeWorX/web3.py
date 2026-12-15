@@ -789,26 +789,38 @@ def build_strict_registry() -> ABIRegistry:
     return registry
 
 
-def _disambiguate_abi_names(names: Sequence[Any]) -> list[str]:
+def _disambiguate_abi_names(names: Sequence[str]) -> list[str]:
     """
-    Give each ABI name a unique dict key.
+    Assign each ABI name a unique dict key, renaming only names that collide.
 
-    Empty names and duplicates are replaced with ``_<index>``, the positional
-    name ``namedtuple(..., rename=True)`` assigns to those fields. Unique,
-    non-empty names are left unchanged. If ``_<index>`` is already used, the
-    next free positional key is chosen so a value is not dropped.
+    A name collides when it occurs more than once. That includes an empty name
+    shared by two or more outputs, and any non-empty name that is repeated.
+    Every colliding occurrence is renamed. None keeps the shared name, so no
+    occurrence is treated as the canonical value.
+
+    The replacement for the field at ABI index ``i`` is ``_i``. Unique
+    non-empty names are reserved first. If ``_i`` is one of those reserved
+    names, or was already assigned, the next free ``_n`` (``n > i``) is used.
+    A real parameter named ``_0`` therefore keeps ``_0`` when other fields
+    need a positional key. A name that occurs once is unchanged, so a single
+    empty name stays ``''``.
     """
-    seen: set[str] = set()
+    counts: dict[str, int] = {}
+    for name in names:
+        counts[name] = counts.get(name, 0) + 1
+
+    taken = {name for name, count in counts.items() if name != "" and count == 1}
     resolved: list[str] = []
     for index, name in enumerate(names):
-        key = name if isinstance(name, str) else ""
-        if key == "" or key in seen:
+        if counts[name] == 1:
+            key = name
+        else:
             candidate = index
             key = f"_{candidate}"
-            while key in seen:
+            while key in taken:
                 candidate += 1
                 key = f"_{candidate}"
-        seen.add(key)
+        taken.add(key)
         resolved.append(key)
     return resolved
 
@@ -828,9 +840,6 @@ def named_tree(
     """
     Convert function inputs/outputs or event data tuple to dict with names from ABI.
     """
-    # dict(zip(...)) keeps one value per name. Empty and duplicate ABI names
-    # would drop every value but the last, so give those fields a positional key
-    # before building the dict. namedtuple(rename=True) uses the same ``_<index>``.
     names = _disambiguate_abi_names([item["name"] for item in abi])
     items = [_named_subtree(*item) for item in zip(abi, data)]
 

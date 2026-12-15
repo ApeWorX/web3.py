@@ -1396,7 +1396,7 @@ def test_get_event_data_keeps_duplicate_and_indexed_unnamed_params(w3):
     }
     duplicate_log = _log_for_event(w3, duplicate_abi, ["uint256", "uint256"], (1, 2))
     assert get_event_data(w3.codec, duplicate_abi, duplicate_log)["args"] == {
-        "value": 1,
+        "_0": 1,
         "_1": 2,
     }
 
@@ -1421,3 +1421,90 @@ def test_get_event_data_keeps_duplicate_and_indexed_unnamed_params(w3):
         "_0": addresses[0],
         "_1": addresses[1],
     }
+
+
+def _log_for_abi_order(w3, event_abi, values):
+    signature = event_abi_to_log_topic(event_abi)
+    topics = [signature]
+    data_types = []
+    data_values = []
+    for component, value in zip(event_abi["inputs"], values):
+        if component["indexed"]:
+            topics.append(w3.codec.encode([component["type"]], [value]))
+        else:
+            data_types.append(component["type"])
+            data_values.append(value)
+    data = w3.codec.encode(data_types, data_values) if data_types else b""
+    return {
+        "topics": topics,
+        "data": data,
+        "logIndex": 1131,
+        "transactionIndex": 0,
+        "transactionHash": (
+            "0x6b92ed39461466c8a354586398d72f900fd276280cde9f70f34a6e87bc15f71f"
+        ),
+        "address": w3.eth.accounts[0],
+        "blockHash": "0x" + "11" * 32,
+        "blockNumber": 1,
+    }
+
+
+def test_get_event_data_unnamed_indexed_between_named_uses_abi_index(w3):
+    # Between(uint256 first, uint256 indexed, uint256): the indexed empty name
+    # shares the empty name with the last param, so both are renamed. The
+    # indexed value keeps ABI index 1 (`_1`), not its index among topics.
+    event_abi = {
+        "anonymous": False,
+        "inputs": [
+            {"indexed": False, "name": "first", "type": "uint256"},
+            {"indexed": True, "name": "", "type": "uint256"},
+            {"indexed": False, "name": "", "type": "uint256"},
+        ],
+        "name": "Between",
+        "type": "event",
+    }
+    values = (10, 20, 30)
+    log_entry = _log_for_abi_order(w3, event_abi, values)
+    assert get_event_data(w3.codec, event_abi, log_entry)["args"] == {
+        "first": 10,
+        "_1": 20,
+        "_2": 30,
+    }
+
+
+def test_get_event_data_mixed_unnamed_indexed_and_non_indexed(w3):
+    event_abi = {
+        "anonymous": False,
+        "inputs": [
+            {"indexed": False, "name": "", "type": "uint256"},
+            {"indexed": True, "name": "", "type": "address"},
+        ],
+        "name": "Mixed",
+        "type": "event",
+    }
+    values = (5, w3.eth.accounts[0])
+    log_entry = _log_for_abi_order(w3, event_abi, values)
+    event_data = get_event_data(w3.codec, event_abi, log_entry)
+    assert event_data["args"] == {"_0": 5, "_1": values[1]}
+
+    contract = w3.eth.contract(address=w3.eth.accounts[0], abi=[event_abi])
+    processed = contract.events.Mixed().process_log(log_entry)
+    assert processed["args"] == event_data["args"]
+
+
+def test_get_event_data_single_unnamed_param_keeps_empty_key(w3):
+    event_abi = {
+        "anonymous": False,
+        "inputs": [
+            {"indexed": False, "name": "", "type": "string"},
+        ],
+        "name": "One",
+        "type": "event",
+    }
+    log_entry = _log_for_event(w3, event_abi, ["string"], ("hello",))
+    event_data = get_event_data(w3.codec, event_abi, log_entry)
+    assert event_data["args"] == {"": "hello"}
+
+    contract = w3.eth.contract(address=w3.eth.accounts[0], abi=[event_abi])
+    processed = contract.events.One().process_log(log_entry)
+    assert processed["args"] == event_data["args"]
