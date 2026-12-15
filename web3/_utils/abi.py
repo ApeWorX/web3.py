@@ -789,6 +789,31 @@ def build_strict_registry() -> ABIRegistry:
     return registry
 
 
+def _disambiguate_abi_names(names: Sequence[str]) -> list[str]:
+    """
+    Rename every name that occurs more than once to ``_<abi index>``, skipping
+    keys that are taken by a unique name. A lone empty name stays ``''``.
+    """
+    counts: dict[str, int] = {}
+    for name in names:
+        counts[name] = counts.get(name, 0) + 1
+
+    taken = {name for name, count in counts.items() if name != "" and count == 1}
+    resolved: list[str] = []
+    for index, name in enumerate(names):
+        if counts[name] == 1:
+            key = name
+        else:
+            candidate = index
+            key = f"_{candidate}"
+            while key in taken:
+                candidate += 1
+                key = f"_{candidate}"
+        taken.add(key)
+        resolved.append(key)
+    return resolved
+
+
 def named_tree(
     abi: Iterable[
         (
@@ -804,7 +829,7 @@ def named_tree(
     """
     Convert function inputs/outputs or event data tuple to dict with names from ABI.
     """
-    names = [item["name"] for item in abi]
+    names = _disambiguate_abi_names([item["name"] for item in abi])
     items = [_named_subtree(*item) for item in zip(abi, data)]
 
     return dict(zip(names, items))
@@ -830,15 +855,16 @@ def _named_subtree(
         else:
             abi = cast(ABIComponent, abi)
 
-        names = [item["name"] for item in abi["components"]]
+        component_names = [item["name"] for item in abi["components"]]
+        names = _disambiguate_abi_names(component_names)
         items = [_named_subtree(*item) for item in zip(abi["components"], data)]
 
         if len(names) == len(data):
             return dict(zip(names, items))
         else:
             raise MismatchedABI(
-                f"ABI fields {names} has length {len(names)} but received "
-                f"data {data} with length {len(data)}"
+                f"ABI fields {component_names} has length {len(component_names)} "
+                f"but received data {data} with length {len(data)}"
             )
 
     return data

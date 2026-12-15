@@ -40,7 +40,6 @@ from eth_utils import (
 from eth_utils.abi import (
     collapse_if_tuple,
     event_abi_to_log_topic,
-    get_abi_input_names,
 )
 from eth_utils.curried import (
     apply_formatter_if,
@@ -55,10 +54,11 @@ from eth_utils.toolz import (
 
 import web3
 from web3._utils.abi import (
+    _disambiguate_abi_names,
+    _named_subtree,
     exclude_indexed_event_inputs,
     get_indexed_event_inputs,
     map_abi_data,
-    named_tree,
     normalize_event_input_types,
 )
 from web3._utils.encoding import (
@@ -72,7 +72,6 @@ from web3.datastructures import (
     AttributeDict,
 )
 from web3.exceptions import (
-    InvalidEventABI,
     LogTopicError,
     Web3ValueError,
 )
@@ -229,9 +228,6 @@ def get_event_data(
     log_topics_abi = get_indexed_event_inputs(event_abi)
     log_topic_normalized_inputs = normalize_event_input_types(log_topics_abi)
     log_topic_types = get_event_abi_types_for_decoding(log_topic_normalized_inputs)
-    log_topic_names = get_abi_input_names(
-        ABIEvent({"name": event_abi["name"], "type": "event", "inputs": log_topics_abi})
-    )
 
     if len(log_topics_bytes) != len(log_topic_types):
         raise LogTopicError(
@@ -242,27 +238,31 @@ def get_event_data(
     log_data_abi = exclude_indexed_event_inputs(event_abi)
     log_data_normalized_inputs = normalize_event_input_types(log_data_abi)
     log_data_types = get_event_abi_types_for_decoding(log_data_normalized_inputs)
-    log_data_names = get_abi_input_names(
-        ABIEvent({"name": event_abi["name"], "type": "event", "inputs": log_data_abi})
-    )
-
-    # sanity check that there are not name intersections between the topic
-    # names and the data argument names.
-    duplicate_names = set(log_topic_names).intersection(log_data_names)
-    if duplicate_names:
-        raise InvalidEventABI(
-            "The following argument names are duplicated "
-            f"between event inputs: '{', '.join(duplicate_names)}'"
-        )
 
     decoded_log_data = abi_codec.decode(log_data_types, log_data)
     normalized_log_data = map_abi_data(
         BASE_RETURN_NORMALIZERS, log_data_types, decoded_log_data
     )
-    named_log_data = named_tree(
-        log_data_normalized_inputs,
-        normalized_log_data,
+    # One allocation over the event inputs in ABI order. Indexed and
+    # non-indexed names are slices of that result, so a positional key is the
+    # ABI index and an empty name shared by both sides is not rejected.
+    resolved_names = _disambiguate_abi_names(
+        [arg["name"] for arg in event_abi["inputs"]]
     )
+    indexed_names = [
+        name
+        for arg, name in zip(event_abi["inputs"], resolved_names)
+        if arg["indexed"] is True
+    ]
+    data_names = [
+        name
+        for arg, name in zip(event_abi["inputs"], resolved_names)
+        if arg["indexed"] is False
+    ]
+    named_log_data = [
+        _named_subtree(arg_abi, value)
+        for arg_abi, value in zip(log_data_normalized_inputs, normalized_log_data)
+    ]
 
     decoded_topic_data = [
         abi_codec.decode([topic_type], topic_data)[0]
@@ -273,9 +273,9 @@ def get_event_data(
     )
 
     event_args = dict(
-        itertools.chain(
-            zip(log_topic_names, normalized_topic_data),
-            named_log_data.items(),
+        zip(
+            [*indexed_names, *data_names],
+            [*normalized_topic_data, *named_log_data],
         )
     )
 

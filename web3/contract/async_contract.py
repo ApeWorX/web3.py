@@ -172,6 +172,11 @@ class AsyncContractEvent(BaseContractEvent):
                     "When filtering by argument names, all argument names must be "
                     "present in the contract's event ABI."
                 )
+            if any(event_arg_names.count(arg) > 1 for arg in argument_filters):
+                raise Web3ValidationError(
+                    "Cannot filter by an argument name that occurs more than once "
+                    "in the contract's event ABI."
+                )
 
         _filter_params = self._get_event_filter_params(
             self.abi, argument_filters, from_block, to_block, block_hash

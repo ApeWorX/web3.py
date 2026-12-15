@@ -109,3 +109,108 @@ def test_ABIDecodedNamedTuple():
 
     expected_asdict = {"a": 1, "b": 2, "c": 3}
     assert item._asdict() == expected_asdict
+
+
+def test_named_tree_keeps_unique_non_empty_names():
+    abi = [
+        {"name": "from", "type": "uint256"},
+        {"name": "to", "type": "uint256"},
+        {"name": "_x", "type": "uint256"},
+    ]
+    decoded = named_tree(abi, (1, 2, 3))
+    assert list(decoded) == ["from", "to", "_x"]
+    assert tuple(decoded.values()) == (1, 2, 3)
+
+    data = recursive_dict_to_namedtuple(decoded)
+    assert data == (1, 2, 3)
+    # keyword and underscore names are still renamed by namedtuple, not here
+    assert data._fields == ("_0", "to", "_2")
+
+
+def test_named_tree_disambiguates_unnamed_outputs():
+    # cDAI getAccountSnapshot(address): four unnamed uint256 outputs
+    abi = [
+        {"name": "", "type": "uint256"},
+        {"name": "", "type": "uint256"},
+        {"name": "", "type": "uint256"},
+        {"name": "", "type": "uint256"},
+    ]
+    values = (0, 0, 0, 250692566992581653284453820)
+    decoded = named_tree(abi, values)
+    assert list(decoded) == ["_0", "_1", "_2", "_3"]
+    assert tuple(decoded.values()) == values
+
+    data = recursive_dict_to_namedtuple(decoded)
+    assert data == values
+    assert len(data) == 4
+    assert data._fields == ("_0", "_1", "_2", "_3")
+    assert data._3 == values[-1]
+
+
+def test_named_tree_disambiguates_duplicate_names():
+    abi = [
+        {"name": "value", "type": "uint256"},
+        {"name": "value", "type": "uint256"},
+        {"name": "other", "type": "uint256"},
+    ]
+    decoded = named_tree(abi, (1, 2, 3))
+    # Every repeat is renamed. "value" is not kept for the first field.
+    assert list(decoded) == ["_0", "_1", "other"]
+    assert tuple(decoded.values()) == (1, 2, 3)
+
+    data = recursive_dict_to_namedtuple(decoded)
+    assert data == (1, 2, 3)
+    assert data._fields == ("_0", "_1", "other")
+    assert data._0 == 1
+    assert data._1 == 2
+
+
+def test_named_tree_does_not_reuse_a_reserved_positional_name():
+    # The real `_0` parameter is reserved, so the empty names take later keys.
+    abi = [
+        {"name": "", "type": "uint256"},
+        {"name": "", "type": "uint256"},
+        {"name": "_0", "type": "uint256"},
+    ]
+    decoded = named_tree(abi, (1, 2, 3))
+    assert list(decoded) == ["_1", "_2", "_0"]
+    assert tuple(decoded.values()) == (1, 2, 3)
+    assert decoded["_0"] == 3
+
+
+def test_named_tree_disambiguates_unnamed_tuple_components():
+    abi = [
+        {
+            "components": [
+                {"name": "", "type": "uint256"},
+                {"name": "", "type": "uint256"},
+            ],
+            "name": "snapshot",
+            "type": "tuple",
+        }
+    ]
+    decoded = named_tree(abi, ((5, 6),))
+    assert decoded == {"snapshot": {"_0": 5, "_1": 6}}
+
+    data = recursive_dict_to_namedtuple(decoded)
+    assert data.snapshot == (5, 6)
+    assert data.snapshot._fields == ("_0", "_1")
+
+
+def test_named_tree_single_unnamed_output_stays_one_field():
+    decoded = named_tree([{"name": "", "type": "uint256"}], (7,))
+    assert decoded == {"": 7}
+    data = recursive_dict_to_namedtuple(decoded)
+    assert len(data) == 1
+    assert data[0] == 7
+    assert data._fields == ("_0",)
+
+
+def test_named_tree_skips_a_later_reserved_positional_name():
+    abi = [
+        {"name": "", "type": "uint256"},
+        {"name": "", "type": "uint256"},
+        {"name": "_1", "type": "uint256"},
+    ]
+    decoded = named_tree(abi, (1, 2, 3))
+    assert decoded == {"_0": 1, "_2": 2, "_1": 3}
