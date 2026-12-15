@@ -5,6 +5,7 @@ from web3._utils.filters import (
 )
 from web3.exceptions import (
     InvalidAddress,
+    Web3TypeError,
     Web3ValueError,
 )
 
@@ -327,3 +328,40 @@ def test_construct_event_filter_params_for_data_filters(
 ):
     actual, _ = construct_event_filter_params(event_abi, w3.codec, **fn_kwargs)
     assert actual == expected
+
+
+def test_construct_event_filter_params_anonymous_indexed_filter_not_replaced_by_topics(
+    w3, event_abi
+):
+    # A non-anonymous indexed filter still refuses a parallel ``topics`` argument.
+    with pytest.raises(Web3TypeError, match="Merging the topics argument"):
+        construct_event_filter_params(
+            event_abi,
+            w3.codec,
+            argument_filters={"arg1": 1},
+            topics=[hex_and_pad(1)],
+        )
+
+    # Anonymous events have no signature topic, so one indexed filter is
+    # already a generated topic. ``topics`` must not silently replace it.
+    anon_abi = {
+        "anonymous": True,
+        "inputs": [{"indexed": True, "name": "arg0", "type": "uint256"}],
+        "name": "Anon",
+        "type": "event",
+    }
+    with pytest.raises(Web3TypeError, match="Merging the topics argument"):
+        construct_event_filter_params(
+            anon_abi,
+            w3.codec,
+            argument_filters={"arg0": 1},
+            topics=[hex_and_pad(1)],
+        )
+
+    # No indexed filter: ``topics`` still replaces the empty anonymous topic set.
+    _, params = construct_event_filter_params(
+        anon_abi,
+        w3.codec,
+        topics=[hex_and_pad(9)],
+    )
+    assert params["topics"] == [hex_and_pad(9)]

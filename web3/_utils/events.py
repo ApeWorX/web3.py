@@ -19,7 +19,11 @@ from eth_abi import (
 from eth_abi.codec import (
     ABICodec,
 )
+from eth_abi.exceptions import (
+    DecodingError,
+)
 from eth_typing import (
+    ABI,
     ABIComponent,
     ABIComponentIndexed,
     ABIEvent,
@@ -30,6 +34,7 @@ from eth_typing import (
 )
 from eth_utils import (
     encode_hex,
+    filter_abi_by_type,
     is_list_like,
     keccak,
     to_bytes,
@@ -74,6 +79,7 @@ from web3.datastructures import (
 from web3.exceptions import (
     InvalidEventABI,
     LogTopicError,
+    MismatchedABI,
     Web3ValueError,
 )
 from web3.types import (
@@ -125,7 +131,13 @@ def construct_event_topic_set(
         for key, value in arguments.items()
     }
 
-    event_topic = encode_hex(event_abi_to_log_topic(event_abi))
+    # Anonymous events have no signature topic. Indexed argument filters
+    # therefore start at topic position 0. Missing ``anonymous`` stays False
+    # so an ABI without the key still gets a signature topic.
+    if event_abi.get("anonymous", False):
+        topic_prefix: list[HexStr] = []
+    else:
+        topic_prefix = [encode_hex(event_abi_to_log_topic(event_abi))]
     indexed_args = get_indexed_event_inputs(event_abi)
     zipped_abi_and_args = [
         (arg, normalized_args.get(arg["name"], [None])) for arg in indexed_args
@@ -142,7 +154,7 @@ def construct_event_topic_set(
         for arg, arg_options in zipped_abi_and_args
     ]
 
-    topics = list(normalize_topic_list([event_topic] + encoded_args))
+    topics = list(normalize_topic_list(topic_prefix + encoded_args))
     return topics
 
 
@@ -294,6 +306,49 @@ def get_event_data(
         return cast(EventData, AttributeDict.recursive(event_data))
 
     return event_data
+
+
+def _non_anonymous_event_topics(contract_abi: ABI | None) -> set[bytes]:
+    if not contract_abi:
+        return set()
+    return {
+        event_abi_to_log_topic(candidate)
+        for candidate in filter_abi_by_type("event", contract_abi)
+        if not candidate.get("anonymous", False)
+    }
+
+
+def get_anonymous_event_logs(
+    abi_codec: ABICodec,
+    event_abi: ABIEvent,
+    logs: Sequence[LogReceipt],
+    contract_abi: ABI | None,
+) -> tuple[EventData, ...]:
+    """
+    Decode logs for an anonymous event.
+
+    An anonymous event has no signature topic, so ``eth_getLogs`` with no
+    indexed argument filter returns every log at the contract address. Skip a
+    log whose first topic is the signature of a non-anonymous event in
+    ``contract_abi``, and skip a log that does not decode as ``event_abi``.
+    """
+    other_topics = _non_anonymous_event_topics(contract_abi)
+    decoded: list[EventData] = []
+    for log_entry in logs:
+        topics = log_entry["topics"]
+        if topics and _log_entry_data_to_bytes(topics[0]) in other_topics:
+            continue
+        try:
+            decoded.append(get_event_data(abi_codec, event_abi, log_entry))
+        except (
+            MismatchedABI,
+            LogTopicError,
+            InvalidEventABI,
+            TypeError,
+            DecodingError,
+        ):
+            continue
+    return tuple(decoded)
 
 
 @to_tuple

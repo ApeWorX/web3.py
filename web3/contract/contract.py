@@ -41,6 +41,7 @@ from web3._utils.datatypes import (
 )
 from web3._utils.events import (
     EventFilterBuilder,
+    get_anonymous_event_logs,
     get_event_data,
 )
 from web3._utils.filters import (
@@ -180,9 +181,17 @@ class ContractEvent(BaseContractEvent):
         logs = self.w3.eth.get_logs(_filter_params)
 
         # convert raw binary data to Python proxy objects as described by ABI:
-        all_event_logs = tuple(
-            get_event_data(self.w3.codec, event_abi, entry) for entry in logs
-        )
+        if event_abi.get("anonymous", False):
+            all_event_logs = get_anonymous_event_logs(
+                self.w3.codec,
+                event_abi,
+                logs,
+                self.contract_abi,
+            )
+        else:
+            all_event_logs = tuple(
+                get_event_data(self.w3.codec, event_abi, entry) for entry in logs
+            )
         filtered_logs = self._process_get_logs_argument_filters(
             event_abi,
             all_event_logs,

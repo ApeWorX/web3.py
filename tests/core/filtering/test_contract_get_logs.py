@@ -8,6 +8,29 @@ from web3.exceptions import (
 )
 
 
+def _assert_log_double_anonymous(logs, txn_hash):
+    assert len(logs) == 1
+    assert logs[0]["transactionHash"] == txn_hash
+    assert logs[0]["event"] == "LogDoubleAnonymous"
+    assert logs[0]["args"]["arg0"] == 5
+    assert logs[0]["args"]["arg1"] == 9
+
+
+def _assert_log_single_arg(logs, txn_hash):
+    assert len(logs) == 1
+    assert logs[0]["transactionHash"] == txn_hash
+    assert logs[0]["event"] == "LogSingleArg"
+    assert logs[0]["args"]["arg0"] == 42
+
+
+def _assert_log_double_with_index(logs, txn_hash):
+    assert len(logs) == 1
+    assert logs[0]["transactionHash"] == txn_hash
+    assert logs[0]["event"] == "LogDoubleWithIndex"
+    assert logs[0]["args"]["arg0"] == 7
+    assert logs[0]["args"]["arg1"] == 8
+
+
 def test_contract_get_available_events(
     emitter,
 ):
@@ -171,6 +194,87 @@ def test_get_logs_argument_filters_indexed_and_non_indexed_args(emitter):
     )
     assert len(logs_filter_non_indexed_uint256_and_string) == 1
     assert logs_filter_non_indexed_uint256_and_string[0] == logs_no_filter[0]
+
+
+def test_contract_get_logs_anonymous(
+    w3,
+    emitter,
+    wait_for_transaction,
+    emitter_contract_event_ids,
+):
+    contract = emitter
+    event_id = emitter_contract_event_ids.LogAnonymous
+
+    txn_hash = contract.functions.logNoArgs(event_id).transact()
+    wait_for_transaction(w3, txn_hash)
+
+    log_entries = contract.events.LogAnonymous.get_logs(from_block=0)
+    assert len(log_entries) == 1
+    assert log_entries[0]["transactionHash"] == txn_hash
+    assert log_entries[0]["event"] == "LogAnonymous"
+    assert log_entries[0]["args"] == {}
+
+
+def test_contract_get_logs_anonymous_indexed_argument_filter(
+    w3,
+    emitter,
+    wait_for_transaction,
+    emitter_contract_event_ids,
+):
+    contract = emitter
+    event_id = emitter_contract_event_ids.LogSingleAnonymous
+
+    txn_hash_match = contract.functions.logSingle(event_id, 5).transact()
+    wait_for_transaction(w3, txn_hash_match)
+    txn_hash_other = contract.functions.logSingle(event_id, 7).transact()
+    wait_for_transaction(w3, txn_hash_other)
+
+    matching = contract.events.LogSingleAnonymous.get_logs(
+        from_block=0,
+        argument_filters={"arg0": 5},
+    )
+    assert len(matching) == 1
+    assert matching[0]["transactionHash"] == txn_hash_match
+    assert matching[0]["args"]["arg0"] == 5
+
+    other = contract.events.LogSingleAnonymous.get_logs(
+        from_block=0,
+        argument_filters={"arg0": 7},
+    )
+    assert len(other) == 1
+    assert other[0]["transactionHash"] == txn_hash_other
+    assert other[0]["args"]["arg0"] == 7
+
+
+def test_contract_get_logs_anonymous_excludes_other_events(
+    w3,
+    emitter,
+    wait_for_transaction,
+    emitter_contract_event_ids,
+):
+    # LogDoubleAnonymous is topics [arg1], data [arg0]. LogSingleArg has the
+    # same shape with a real signature; LogDoubleWithIndex has two topics.
+    contract = emitter
+    anon_hash = contract.functions.logDouble(
+        emitter_contract_event_ids.LogDoubleAnonymous, 5, 9
+    ).transact()
+    wait_for_transaction(w3, anon_hash)
+    same_hash = contract.functions.logSingle(
+        emitter_contract_event_ids.LogSingleArg, 42
+    ).transact()
+    wait_for_transaction(w3, same_hash)
+    different_hash = contract.functions.logDouble(
+        emitter_contract_event_ids.LogDoubleWithIndex, 7, 8
+    ).transact()
+    wait_for_transaction(w3, different_hash)
+
+    same_logs = contract.events.LogSingleArg.get_logs(from_block=0)
+    _assert_log_single_arg(same_logs, same_hash)
+    different_logs = contract.events.LogDoubleWithIndex.get_logs(from_block=0)
+    _assert_log_double_with_index(different_logs, different_hash)
+
+    anon_logs = contract.events.LogDoubleAnonymous.get_logs(from_block=0)
+    _assert_log_double_anonymous(anon_logs, anon_hash)
 
 
 def test_get_logs_argument_filters_key_validation(
@@ -383,6 +487,90 @@ async def test_async_get_logs_argument_filters_indexed_and_non_indexed_args(
     )
     assert len(logs_filter_non_indexed_uint256_and_string) == 1
     assert logs_filter_non_indexed_uint256_and_string[0] == logs_no_filter[0]
+
+
+@pytest.mark.asyncio
+async def test_async_contract_get_logs_anonymous(
+    async_w3,
+    async_emitter,
+    async_wait_for_transaction,
+    emitter_contract_event_ids,
+):
+    contract = async_emitter
+    event_id = emitter_contract_event_ids.LogAnonymous
+
+    txn_hash = await contract.functions.logNoArgs(event_id).transact()
+    await async_wait_for_transaction(async_w3, txn_hash)
+
+    log_entries = await contract.events.LogAnonymous.get_logs(from_block=0)
+    assert len(log_entries) == 1
+    assert log_entries[0]["transactionHash"] == txn_hash
+    assert log_entries[0]["event"] == "LogAnonymous"
+    assert log_entries[0]["args"] == {}
+
+
+@pytest.mark.asyncio
+async def test_async_contract_get_logs_anonymous_indexed_argument_filter(
+    async_w3,
+    async_emitter,
+    async_wait_for_transaction,
+    emitter_contract_event_ids,
+):
+    contract = async_emitter
+    event_id = emitter_contract_event_ids.LogSingleAnonymous
+
+    txn_hash_match = await contract.functions.logSingle(event_id, 5).transact()
+    await async_wait_for_transaction(async_w3, txn_hash_match)
+    txn_hash_other = await contract.functions.logSingle(event_id, 7).transact()
+    await async_wait_for_transaction(async_w3, txn_hash_other)
+
+    matching = await contract.events.LogSingleAnonymous.get_logs(
+        from_block=0,
+        argument_filters={"arg0": 5},
+    )
+    assert len(matching) == 1
+    assert matching[0]["transactionHash"] == txn_hash_match
+    assert matching[0]["args"]["arg0"] == 5
+
+    other = await contract.events.LogSingleAnonymous.get_logs(
+        from_block=0,
+        argument_filters={"arg0": 7},
+    )
+    assert len(other) == 1
+    assert other[0]["transactionHash"] == txn_hash_other
+    assert other[0]["args"]["arg0"] == 7
+
+
+@pytest.mark.asyncio
+async def test_async_contract_get_logs_anonymous_excludes_other_events(
+    async_w3,
+    async_emitter,
+    async_wait_for_transaction,
+    emitter_contract_event_ids,
+):
+    # LogDoubleAnonymous is topics [arg1], data [arg0]. LogSingleArg has the
+    # same shape with a real signature; LogDoubleWithIndex has two topics.
+    contract = async_emitter
+    anon_hash = await contract.functions.logDouble(
+        emitter_contract_event_ids.LogDoubleAnonymous, 5, 9
+    ).transact()
+    await async_wait_for_transaction(async_w3, anon_hash)
+    same_hash = await contract.functions.logSingle(
+        emitter_contract_event_ids.LogSingleArg, 42
+    ).transact()
+    await async_wait_for_transaction(async_w3, same_hash)
+    different_hash = await contract.functions.logDouble(
+        emitter_contract_event_ids.LogDoubleWithIndex, 7, 8
+    ).transact()
+    await async_wait_for_transaction(async_w3, different_hash)
+
+    same_logs = await contract.events.LogSingleArg.get_logs(from_block=0)
+    _assert_log_single_arg(same_logs, same_hash)
+    different_logs = await contract.events.LogDoubleWithIndex.get_logs(from_block=0)
+    _assert_log_double_with_index(different_logs, different_hash)
+
+    anon_logs = await contract.events.LogDoubleAnonymous.get_logs(from_block=0)
+    _assert_log_double_anonymous(anon_logs, anon_hash)
 
 
 @pytest.mark.asyncio
