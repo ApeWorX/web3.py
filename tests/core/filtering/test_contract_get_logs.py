@@ -396,3 +396,29 @@ async def test_async_get_logs_argument_filters_key_validation(
         await async_emitter.events.LogIndexedAndNotIndexed.get_logs(
             argument_filters={"nonExistentKey": "Value shouldn't matter"},
         )
+
+
+REPEATED_NAME_EVENT_ABI = [
+    {
+        "type": "event",
+        "name": "Repeated",
+        "anonymous": False,
+        "inputs": [
+            {"name": "x", "type": "uint256", "indexed": False},
+            {"name": "x", "type": "uint256", "indexed": False},
+        ],
+    }
+]
+
+
+def test_get_logs_rejects_filter_on_repeated_argument_name(w3):
+    contract = w3.eth.contract(abi=REPEATED_NAME_EVENT_ABI)
+    with pytest.raises(Web3ValidationError, match="occurs more than once"):
+        contract.events.Repeated.get_logs(argument_filters={"x": 1})
+
+
+@pytest.mark.asyncio
+async def test_async_get_logs_rejects_filter_on_repeated_argument_name(async_w3):
+    contract = async_w3.eth.contract(abi=REPEATED_NAME_EVENT_ABI)
+    with pytest.raises(Web3ValidationError, match="occurs more than once"):
+        await contract.events.Repeated.get_logs(argument_filters={"x": 1})

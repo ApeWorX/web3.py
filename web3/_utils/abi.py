@@ -791,19 +791,8 @@ def build_strict_registry() -> ABIRegistry:
 
 def _disambiguate_abi_names(names: Sequence[str]) -> list[str]:
     """
-    Assign each ABI name a unique dict key, renaming only names that collide.
-
-    A name collides when it occurs more than once. That includes an empty name
-    shared by two or more outputs, and any non-empty name that is repeated.
-    Every colliding occurrence is renamed. None keeps the shared name, so no
-    occurrence is treated as the canonical value.
-
-    The replacement for the field at ABI index ``i`` is ``_i``. Unique
-    non-empty names are reserved first. If ``_i`` is one of those reserved
-    names, or was already assigned, the next free ``_n`` (``n > i``) is used.
-    A real parameter named ``_0`` therefore keeps ``_0`` when other fields
-    need a positional key. A name that occurs once is unchanged, so a single
-    empty name stays ``''``.
+    Rename every name that occurs more than once to ``_<abi index>``, skipping
+    keys that are taken by a unique name. A lone empty name stays ``''``.
     """
     counts: dict[str, int] = {}
     for name in names:

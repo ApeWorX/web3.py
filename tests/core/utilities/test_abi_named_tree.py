@@ -204,3 +204,13 @@ def test_named_tree_single_unnamed_output_stays_one_field():
     assert len(data) == 1
     assert data[0] == 7
     assert data._fields == ("_0",)
+
+
+def test_named_tree_skips_a_later_reserved_positional_name():
+    abi = [
+        {"name": "", "type": "uint256"},
+        {"name": "", "type": "uint256"},
+        {"name": "_1", "type": "uint256"},
+    ]
+    decoded = named_tree(abi, (1, 2, 3))
+    assert decoded == {"_0": 1, "_2": 2, "_1": 3}
