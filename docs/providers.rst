@@ -123,7 +123,8 @@ HTTPProvider
       :class:`~web3.providers.rpc.utils.ExceptionRetryConfiguration`
       class which allows you to configure how the provider should handle exceptions
       when making certain requests. Setting this to ``None`` will disable
-      exception retries.
+      exception retries. See :ref:`http_retry_rate_limits` to retry only 429 and 503
+      responses and honor ``Retry-After``.
 
     .. code-block:: python
 
@@ -199,7 +200,8 @@ AsyncHTTPProvider
       :class:`~web3.providers.rpc.utils.ExceptionRetryConfiguration`
       class which allows you to configure how the provider should handle exceptions
       when making certain requests. Setting this to ``None`` will disable
-      exception retries.
+      exception retries. See :ref:`http_retry_rate_limits` to retry only 429 and 503
+      responses and honor ``Retry-After``.
 
     The ``cache_async_session()`` method allows you to use your own
     ``aiohttp.ClientSession`` object.

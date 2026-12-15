@@ -115,6 +115,28 @@ class MultipleFailedRequests(Web3Exception):
     """
 
 
+class RetriesExhausted(Web3Exception):
+    """
+    Raised by an HTTP provider when every attempt of a request failed with a status
+    in ``retry_status_codes``. ``__cause__`` is the last error.
+    """
+
+    def __init__(
+        self,
+        *args: Any,
+        attempts: int,
+        method: str | list[str],
+        status_code: int,
+        retry_after: float | None = None,
+        user_message: str | None = None,
+    ) -> None:
+        super().__init__(*args, user_message=user_message)
+        self.attempts = attempts
+        self.method = method
+        self.status_code = status_code
+        self.retry_after = retry_after
+
+
 class InvalidAddress(Web3Exception):
     """
     The supplied address does not have a valid checksum, as defined in EIP-55

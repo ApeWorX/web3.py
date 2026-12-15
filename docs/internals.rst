@@ -236,37 +236,83 @@ bold:
 Retry Requests for HTTP Providers
 `````````````````````````````````
 
-``HTTPProvider`` and ``AsyncHTTPProvider`` instances retry certain requests by default
-on exceptions. This can be configured via the ``exception_retry_configuration``
-property on the provider instance, which takes a
-:class:`~web3.providers.rpc.utils.ExceptionRetryConfiguration` class as its value. The
-retry mechanism employs an exponential backoff strategy, starting from the initial
-value determined by the ``backoff_factor``, and doubling the delay with each attempt,
-up to the ``retries`` value. Below is an example showing the default options for the
-retry configuration and how to override them.
+``HTTPProvider`` and ``AsyncHTTPProvider`` instances retry certain requests by default.
+This can be configured via the ``exception_retry_configuration`` property on the
+provider instance, which takes a
+:class:`~web3.providers.rpc.utils.ExceptionRetryConfiguration` class as its value.
 
+A request is retried when its method is in ``method_allowlist`` (a batch request only
+when all of its methods are), and it fails with one of ``errors``. The wait after
+failed attempt ``n`` (starting at ``0``) is ``backoff_factor * backoff_multiplier ** n``,
+which is exponential backoff starting at ``backoff_factor`` seconds.
+
+By default every HTTP error status is retried and the ``Retry-After`` header is
+ignored. To retry only rate-limit statuses and honor ``Retry-After``, see
+:ref:`http_retry_rate_limits`.
 
 .. py:class:: web3.providers.rpc.utils.ExceptionRetryConfiguration
 
     .. py:attribute:: errors
 
         A tuple of exceptions that the provider should retry on. The default is
-        ``HTTPProvider``: ``(ConnectionError, requests.HTTPError, requests.Timeout)``
+        ``HTTPProvider``: ``(requests.ConnectionError, requests.HTTPError, requests.Timeout)``
         and ``AsyncHTTPProvider``: ``(aiohttp.ClientError, asyncio.TimeoutError)``.
 
     .. py:attribute:: retries
 
-        The number of retries to attempt. The default is 5.
+        The total number of attempts per request, including the first one. The
+        default is 5. A value below 1 makes a single attempt.
 
     .. py:attribute:: backoff_factor
 
-        The initial delay multiplier, which doubles with each retry attempt. The default
-        is 0.125.
+        The wait, in seconds, after the first failed attempt. The default is 0.125.
 
     .. py:attribute:: method_allowlist
 
-        A list of retryable methods. The default is an in-house list of deemed-safe-to-
-        retry methods.
+        A list of retryable methods, or method prefixes such as ``"admin"``. The
+        default is an in-house list of deemed-safe-to-retry methods. ``["*"]`` retries
+        every method, including ones that are not safe to repeat, such as
+        ``eth_sendTransaction`` on a node that signs for you. Only use it if you know
+        the methods you call are safe.
+
+    .. py:attribute:: retry_status_codes
+
+        The HTTP statuses to retry. Errors that carry a status, such as
+        ``requests.HTTPError`` and ``aiohttp.ClientResponseError``, are only retried when
+        it is in this sequence; errors without one, such as timeouts, always are. The
+        default is ``None``: every status is retried. Raises
+        :class:`~web3.exceptions.RetriesExhausted` instead of the original error when
+        set and all attempts fail with one of these statuses.
+
+    .. py:attribute:: respect_retry_after
+
+        Whether to wait at least as long as a ``Retry-After`` response header asks (in
+        seconds or as an HTTP-date), up to ``max_delay``. The default is ``False``.
+        Requires ``max_delay``.
+
+    .. py:attribute:: max_delay
+
+        The longest single wait, in seconds, including one requested by
+        ``Retry-After``. The default is ``None``: no cap.
+
+    .. py:attribute:: jitter
+
+        The most random time, in seconds, added to each wait. The default is 0.
+
+    .. py:attribute:: backoff_multiplier
+
+        How much the wait grows after each failed attempt. The default is 2.
+
+    .. py:attribute:: already_known_is_success
+
+        Whether a retried ``eth_sendRawTransaction`` that the node answers with
+        "already known" counts as a success. The default is ``False``. See
+        :ref:`http_retry_send_raw_transaction`.
+
+    .. py:classmethod:: with_rate_limit_handling(errors, **kwargs)
+
+        Returns a configuration with the settings from
+        :ref:`http_retry_rate_limits`. Any keyword argument overrides its field.
 
 .. code-block:: python
 
@@ -281,31 +327,131 @@ retry configuration and how to override them.
         exception_retry_configuration=ExceptionRetryConfiguration(
             errors=DEFAULT_EXCEPTIONS,
 
-            # number of retries to attempt
+            # total number of attempts per request
             retries=5,
 
-            # initial delay multiplier, doubles with each retry attempt
+            # wait after the first failed attempt, multiplied by
+            # backoff_multiplier after each one
             backoff_factor=0.125,
 
             # an in-house default list of retryable methods
             method_allowlist=REQUEST_RETRY_ALLOWLIST,
+
+            retry_status_codes=None,
+            respect_retry_after=False,
+            max_delay=None,
+            jitter=0.0,
+            backoff_multiplier=2.0,
+            already_known_is_success=False,
         ),
     ))
 
 For the different http providers, ``DEFAULT_EXCEPTIONS`` is defined as:
 
-- ``HTTPProvider``: ``(ConnectionError, requests.HTTPError, requests.Timeout)``
-- ``AsyncHTTPProvider``: ``(ConnectionError, aiohttp.ClientError, asyncio.TimeoutError)``
+- ``HTTPProvider``: ``(requests.ConnectionError, requests.HTTPError, requests.Timeout)``
+- ``AsyncHTTPProvider``: ``(aiohttp.ClientError, asyncio.TimeoutError)``
 
-Setting ``retry_configuration`` to ``None`` will disable retries on exceptions for the
+Setting ``exception_retry_configuration`` to ``None`` will disable retries for the
 provider instance.
 
 .. code-block:: python
 
     from web3 import Web3, HTTPProvider
 
-    w3 = Web3(HTTPProvider(endpoint_uri="...", retry_configuration=None)
+    w3 = Web3(HTTPProvider(endpoint_uri="...", exception_retry_configuration=None))
 
+.. _http_retry_rate_limits:
+
+Opting into rate-limit handling
+'''''''''''''''''''''''''''''''
+
+RPC services answer requests over their rate limit with ``429 Too Many Requests``, and
+overloaded ones with ``503 Service Unavailable``, usually with a ``Retry-After`` header.
+The defaults above retry those with a total wait of under two seconds, and retry
+statuses that will not go away, such as ``400``. To handle rate limits instead, use
+``ExceptionRetryConfiguration.with_rate_limit_handling`` with the errors for your
+provider:
+
+.. code-block:: python
+
+    import aiohttp
+    import requests
+    from web3 import AsyncHTTPProvider, AsyncWeb3, HTTPProvider, Web3
+    from web3.providers.rpc.utils import ExceptionRetryConfiguration
+
+    w3 = Web3(HTTPProvider(
+        endpoint_uri="...",
+        exception_retry_configuration=ExceptionRetryConfiguration.with_rate_limit_handling(
+            errors=(
+                requests.ConnectionError,
+                requests.HTTPError,
+                requests.Timeout,
+            ),
+        ),
+    ))
+
+    async_w3 = AsyncWeb3(AsyncHTTPProvider(
+        endpoint_uri="...",
+        exception_retry_configuration=ExceptionRetryConfiguration.with_rate_limit_handling(
+            errors=(aiohttp.ClientError, TimeoutError),
+            retries=8,  # any field can be overridden
+        ),
+    ))
+
+This is the same as setting:
+
+.. code-block:: python
+
+    ExceptionRetryConfiguration(
+        errors=errors,
+        retry_status_codes=(429, 503),  # DEFAULT_RETRY_STATUS_CODES
+        respect_retry_after=True,
+        max_delay=30.0,  # DEFAULT_MAX_DELAY
+        jitter=0.25,  # DEFAULT_JITTER
+        already_known_is_success=True,
+    )
+
+With it:
+
+- Only ``429`` and ``503`` responses are retried, so ``500``, ``502``, ``504`` and the
+  ``4xx`` statuses fail immediately. Add them to ``retry_status_codes`` to retry them
+  too. Timeouts and connection errors in ``errors`` are still retried.
+- A ``Retry-After`` header is honored, as seconds or an HTTP-date, and never longer
+  than ``max_delay``. 30 seconds is the default HTTP request timeout and a typical
+  upper bound for a short-term rate limit. A longer ``Retry-After`` usually means a
+  quota that a retry loop will not outwait.
+- ``jitter`` spreads out clients that were limited at the same moment.
+- When all attempts fail with one of these statuses, the provider raises
+  :class:`~web3.exceptions.RetriesExhausted`, with the ``attempts``, ``method``,
+  ``status_code`` and ``retry_after`` of the last attempt and the last error as its
+  ``__cause__``. It is a ``Web3Exception``, not a ``requests.HTTPError`` or
+  ``aiohttp.ClientResponseError``. Other final errors are raised as is.
+
+Batch requests are retried like single requests. A batch is retried only when all of
+its methods are in ``method_allowlist``, and the whole batch is sent again.
+
+.. _http_retry_send_raw_transaction:
+
+Retrying ``eth_sendRawTransaction``
+'''''''''''''''''''''''''''''''''''
+
+``eth_sendRawTransaction`` is in the default allowlist. Sending the same signed
+transaction again cannot execute it twice, but if an attempt that failed (for example
+with a ``503`` or a timeout) had in fact reached the node, the retry gets an error
+saying the node already has the transaction. With ``already_known_is_success=True``,
+on a retried attempt only, the provider turns that error into a successful result
+holding the transaction hash (the ``keccak`` of the raw transaction). The whole error
+message must be one of, ignoring case:
+
+- ``already known`` (geth, reth, erigon)
+- ``alreadyknown`` (Nethermind)
+- ``known transaction``, optionally followed by ``: <hash>`` that must match the
+  transaction (Besu, older geth)
+- ``transaction with the same hash was already imported.`` (OpenEthereum)
+
+Other errors, such as ``nonce too low``, are returned unchanged. Blob transactions are
+never converted, because their raw form includes the blob sidecar, which is not part of
+the transaction hash.
 
 
 Managers
