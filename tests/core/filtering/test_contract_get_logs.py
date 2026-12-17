@@ -396,3 +396,36 @@ async def test_async_get_logs_argument_filters_key_validation(
         await async_emitter.events.LogIndexedAndNotIndexed.get_logs(
             argument_filters={"nonExistentKey": "Value shouldn't matter"},
         )
+
+
+def test_get_logs_argument_filter_indexed_dynamic_arg(emitter):
+    emitter.functions.logDynamicArgs(arg0="first", arg1="one").transact()
+    emitter.functions.logDynamicArgs(arg0="second", arg1="two").transact()
+
+    all_logs = emitter.events.LogDynamicArgs.get_logs(from_block=1)
+    assert len(all_logs) == 2
+
+    # ``arg0`` is an indexed ``string`` so its topic is the keccak of its value
+    filtered_logs = emitter.events.LogDynamicArgs.get_logs(
+        from_block=1,
+        argument_filters={"arg0": "second"},
+    )
+    assert len(filtered_logs) == 1
+    assert filtered_logs[0] == all_logs[1]
+
+
+@pytest.mark.asyncio
+async def test_async_get_logs_argument_filter_indexed_dynamic_arg(async_emitter):
+    await async_emitter.functions.logDynamicArgs(arg0="first", arg1="one").transact()
+    await async_emitter.functions.logDynamicArgs(arg0="second", arg1="two").transact()
+
+    all_logs = await async_emitter.events.LogDynamicArgs.get_logs(from_block=1)
+    assert len(all_logs) == 2
+
+    # ``arg0`` is an indexed ``string`` so its topic is the keccak of its value
+    filtered_logs = await async_emitter.events.LogDynamicArgs.get_logs(
+        from_block=1,
+        argument_filters={"arg0": "second"},
+    )
+    assert len(filtered_logs) == 1
+    assert filtered_logs[0] == all_logs[1]

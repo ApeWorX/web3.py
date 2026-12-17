@@ -4,6 +4,10 @@ from eth_abi.exceptions import (
     EncodingTypeError,
     ValueOutOfBounds,
 )
+from eth_utils import (
+    encode_hex,
+    keccak,
+)
 
 from web3._utils.events import (
     construct_event_topic_set,
@@ -162,3 +166,44 @@ def test_construct_event_topics_non_strict(w3_non_strict_abi, arguments, expecte
 def test_construct_event_topics_strict_errors(w3, arguments, error):
     with pytest.raises(error):
         construct_event_topic_set(EVENT_2_ABI, w3.codec, arguments)
+
+
+EVENT_3_ABI = {
+    "anonymous": False,
+    "inputs": [
+        {"indexed": True, "name": "arg0", "type": "string"},
+        {"indexed": True, "name": "arg1", "type": "bytes"},
+        {"indexed": False, "name": "arg2", "type": "string"},
+    ],
+    "name": "Event_3",
+    "type": "event",
+}
+
+
+@pytest.mark.parametrize(
+    "arguments,expected_args",
+    (
+        (
+            {"arg0": "hello"},
+            [keccak(text="hello")],
+        ),
+        (
+            {"arg1": b"\x01\x02"},
+            [None, keccak(b"\x01\x02")],
+        ),
+        (
+            {"arg0": "hello", "arg1": b"\x01\x02"},
+            [keccak(text="hello"), keccak(b"\x01\x02")],
+        ),
+    ),
+)
+def test_construct_event_topics_hashes_indexed_dynamic_args(
+    w3, arguments, expected_args
+):
+    event_topic = encode_hex(keccak(text="Event_3(string,bytes,string)"))
+    expected = [event_topic] + [
+        None if arg is None else encode_hex(arg) for arg in expected_args
+    ]
+
+    actual = construct_event_topic_set(EVENT_3_ABI, w3.codec, arguments)
+    assert actual == expected
