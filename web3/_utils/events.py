@@ -103,6 +103,18 @@ def _log_entry_data_to_bytes(
     return hexstr_if_str(to_bytes, log_entry_data)
 
 
+def _encode_topic_value(abi_codec: ABICodec, arg_type: TypeStr, value: Any) -> HexStr:
+    """
+    Encode a value for an indexed event argument the way it appears in a log
+    topic. Dynamic types (e.g. ``string`` and ``bytes``) are stored as the
+    keccak hash of their value rather than their ABI encoding.
+    """
+    if is_dynamic_sized_type(arg_type):
+        return to_hex(keccak(encode_single_packed(arg_type, value)))
+    else:
+        return to_hex(abi_codec.encode([arg_type], [value]))
+
+
 def construct_event_topic_set(
     event_abi: ABIEvent,
     abi_codec: ABICodec,
@@ -135,7 +147,7 @@ def construct_event_topic_set(
             (
                 None
                 if option is None
-                else encode_hex(abi_codec.encode([arg["type"]], [option]))
+                else _encode_topic_value(abi_codec, arg["type"], option)
             )
             for option in arg_options
         ]
@@ -554,10 +566,7 @@ class TopicArgumentFilter(BaseArgumentFilter):
             return None
 
     def _encode(self, value: Any) -> HexStr:
-        if is_dynamic_sized_type(self.arg_type):
-            return to_hex(keccak(encode_single_packed(self.arg_type, value)))
-        else:
-            return to_hex(self.abi_codec.encode([self.arg_type], [value]))
+        return _encode_topic_value(self.abi_codec, self.arg_type, value)
 
 
 class EventLogErrorFlags(Enum):
