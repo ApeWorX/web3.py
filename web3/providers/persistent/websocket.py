@@ -24,6 +24,9 @@ from websockets.protocol import (
     State,
 )
 
+from web3._utils.http import (
+    redact_uri_credentials,
+)
 from web3.exceptions import (
     PersistentConnectionClosedOK,
     ProviderConnectionError,
@@ -109,7 +112,8 @@ class WebSocketProvider(PersistentConnectionProvider):
         except WebSocketException as e:
             if show_traceback:
                 raise ProviderConnectionError(
-                    f"Error connecting to endpoint: '{self.endpoint_uri}'"
+                    "Error connecting to endpoint: "
+                    f"'{redact_uri_credentials(self.endpoint_uri)}'"
                 ) from e
             return False
 

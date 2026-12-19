@@ -129,3 +129,16 @@ async def test_async_http_empty_batch_response(mock_async_post):
             await batch.async_execute()
 
     assert not async_w3.provider._is_batching
+
+
+@pytest.mark.asyncio
+async def test_async_http_disconnect_does_not_log_uri_credentials(caplog):
+    caplog.set_level("INFO", logger="web3.providers.AsyncHTTPProvider")
+    provider = AsyncHTTPProvider("https://user:s3cr3t@node.example/v3/abc")
+
+    await provider.disconnect()
+
+    assert "Successfully disconnected from: https://***@node.example/v3/abc" in (
+        caplog.text
+    )
+    assert "s3cr3t" not in caplog.text

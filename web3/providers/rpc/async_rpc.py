@@ -24,6 +24,7 @@ from web3._utils.empty import (
 )
 from web3._utils.http import (
     construct_user_agent,
+    redact_uri_credentials,
 )
 from web3.types import (
     RPCEndpoint,
@@ -182,4 +183,7 @@ class AsyncHTTPProvider(AsyncJSONBaseProvider):
             await session.close()
         cache.clear()
 
-        self.logger.info("Successfully disconnected from: %s", self.endpoint_uri)
+        self.logger.info(
+            "Successfully disconnected from: %s",
+            redact_uri_credentials(self.endpoint_uri),
+        )
