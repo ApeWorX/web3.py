@@ -1,3 +1,4 @@
+from web3.exceptions import BadResponseFormat
 import pytest
 
 from eth_utils import (
@@ -5,6 +6,7 @@ from eth_utils import (
 )
 
 from web3._utils.validation import (
+    validate_rpc_response_and_raise_if_error,
     validate_abi,
     validate_abi_type,
     validate_abi_value,
@@ -160,3 +162,25 @@ def test_validate_abi_value(abi_type, value, expected):
         return
 
     validate_abi_value(abi_type, value)
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        {"jsonrpc": "2.0", "method": "eth_subscription", "params": {"subscription": "not-a-sub-id", "result": {}}},
+        {"jsonrpc": "2.0", "method": "eth_subscription", "params": {"subscription": "", "result": {}}},
+        {"jsonrpc": "2.0", "method": "eth_subscription", "params": {"subscription": b"0" * 34, "result": {}}},
+        {"jsonrpc": "2.0", "method": "eth_subscription", "params": {"subscription": 123, "result": {}}},
+        {"jsonrpc": "2.0", "method": "eth_subscription", "params": {"subscription": None, "result": {}}},
+        {"jsonrpc": "2.0", "method": "eth_subscription"},
+        {"jsonrpc": "2.0", "method": "eth_subscription", "params": {"result": {}}},
+        {"jsonrpc": "2.0", "method": "eth_subscription", "params": None},
+    ],
+)
+def test_validate_invalid_subscription_response_raises_bad_response_format(response):
+    with pytest.raises(BadResponseFormat):
+        validate_rpc_response_and_raise_if_error(
+            response,
+            error_formatters=None,
+            is_subscription_response=True,
+        )

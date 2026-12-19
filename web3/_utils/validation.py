@@ -258,9 +258,13 @@ METHOD_NOT_FOUND = -32601
 
 
 def _validate_subscription_fields(response: RPCResponse) -> None:
-    params = response["params"]
+    params = response.get("params")
+    if not isinstance(params, dict) or "subscription" not in params:
+        _raise_bad_response_format(
+            response, "eth_subscription 'params' must include a 'subscription' field."
+        )
     subscription = params["subscription"]
-    if not isinstance(subscription, str) and not len(subscription) == 34:
+    if not isinstance(subscription, str) or len(subscription) != 34:
         _raise_bad_response_format(
             response, "eth_subscription 'params' must include a 'subscription' field."
         )
