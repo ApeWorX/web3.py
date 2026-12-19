@@ -13,6 +13,7 @@ from eth_utils import (
 from websockets import (
     ConnectionClosed,
     ConnectionClosedOK,
+    WebSocketException,
 )
 from websockets.protocol import (
     State,
@@ -29,6 +30,7 @@ from web3._utils.module_testing.module_testing_utils import (
     WebSocketMessageStreamMock,
 )
 from web3.exceptions import (
+    ProviderConnectionError,
     TimeExhausted,
     Web3RPCError,
 )
@@ -568,3 +570,36 @@ async def test_raise_stray_errors_from_cache_handles_list_response_without_error
 
     # assert no errors raised
     provider._raise_stray_errors_from_cache()
+
+
+@pytest.mark.asyncio
+async def test_connect_does_not_expose_uri_credentials(caplog):
+    caplog.set_level("INFO", logger="web3.providers.WebSocketProvider")
+    provider = WebSocketProvider(
+        "wss://user:s3cr3t@node.example/ws", max_connection_retries=1
+    )
+
+    with patch(
+        "web3.providers.persistent.websocket.connect",
+        side_effect=OSError("connection refused"),
+    ):
+        with pytest.raises(ProviderConnectionError) as excinfo:
+            await provider.connect()
+
+    assert "s3cr3t" not in str(excinfo.value)
+    assert "wss://***@node.example/ws" in str(excinfo.value)
+    assert "Connecting to: wss://***@node.example/ws" in caplog.text
+    assert "s3cr3t" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_is_connected_error_does_not_expose_uri_credentials():
+    provider = WebSocketProvider("wss://user:s3cr3t@node.example/ws")
+    _mock_ws(provider)
+    provider._ws.pong.side_effect = WebSocketException("ping failed")
+
+    with pytest.raises(ProviderConnectionError) as excinfo:
+        await provider.is_connected(show_traceback=True)
+
+    assert "s3cr3t" not in str(excinfo.value)
+    assert "wss://***@node.example/ws" in str(excinfo.value)

@@ -28,6 +28,9 @@ from web3._utils.caching.caching_utils import (
     async_handle_recv_caching,
     async_handle_send_caching,
 )
+from web3._utils.http import (
+    redact_uri_credentials,
+)
 from web3._utils.validation import (
     validate_rpc_response_and_raise_if_error,
 )
@@ -216,7 +219,7 @@ class PersistentConnectionProvider(AsyncJSONBaseProvider, ABC):
             )
 
     async def connect(self) -> None:
-        endpoint = self.get_endpoint_uri_or_ipc_path()
+        endpoint = redact_uri_credentials(self.get_endpoint_uri_or_ipc_path())
         _connection_attempts = 0
         _backoff_rate_change = 1.75
         _backoff_time = 1.75
@@ -265,7 +268,7 @@ class PersistentConnectionProvider(AsyncJSONBaseProvider, ABC):
         self._request_processor.clear_caches()
         self.logger.info(
             "Successfully disconnected from: %s",
-            self.get_endpoint_uri_or_ipc_path(),
+            redact_uri_credentials(self.get_endpoint_uri_or_ipc_path()),
         )
 
     # -- request methods -- #
