@@ -83,6 +83,7 @@ from web3._utils.events import (
 )
 from web3._utils.filters import (
     construct_event_filter_params,
+    normalize_argument_filter_value,
 )
 from web3._utils.normalizers import (
     BASE_RETURN_NORMALIZERS,
@@ -361,6 +362,21 @@ class BaseContractEvent:
         ):
             return event_logs
 
+        non_indexed_types = {
+            arg["name"]: arg["type"]
+            for arg in event_abi["inputs"]
+            if not arg["indexed"]
+        }
+        argument_filters = {
+            arg: [
+                normalize_argument_filter_value(non_indexed_types[arg], val)
+                for val in (values if is_list_like(values) else [values])
+            ]
+            if arg in non_indexed_types
+            else values
+            for arg, values in argument_filters.items()
+        }
+
         filtered_logs_by_non_indexed_args = []
 
         for log in event_logs:
@@ -378,7 +394,14 @@ class BaseContractEvent:
                             or (
                                 # otherwise, do direct value comparison
                                 abi_arg["type"] != "string"
-                                and log["args"][arg] in match_values
+                                and (
+                                    normalize_argument_filter_value(
+                                        abi_arg["type"], log["args"][arg]
+                                    )
+                                    if arg in non_indexed_types
+                                    else log["args"][arg]
+                                )
+                                in match_values
                             )
                         ):
                             filtered_logs_by_non_indexed_args.append(log)
