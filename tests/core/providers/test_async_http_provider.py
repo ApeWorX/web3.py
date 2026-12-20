@@ -1,10 +1,12 @@
 import pytest
+import asyncio
 from unittest.mock import (
     AsyncMock,
     patch,
 )
 
 from aiohttp import (
+    ClientConnectionError,
     ClientSession,
 )
 
@@ -18,6 +20,7 @@ from web3.eth import (
 from web3.exceptions import (
     ProviderConnectionError,
     Web3RPCError,
+    Web3ValueError,
 )
 from web3.geth import (
     AsyncGeth,
@@ -128,4 +131,80 @@ async def test_async_http_empty_batch_response(mock_async_post):
         with pytest.raises(Web3RPCError, match="empty batch"):
             await batch.async_execute()
 
+    assert not async_w3.provider._is_batching
+
+
+@patch(
+    "web3._utils.http_session_manager.HTTPSessionManager.async_make_post_request",
+    new_callable=AsyncMock,
+)
+@pytest.mark.asyncio
+async def test_async_http_batch_execute_failure_without_context_manager(
+    mock_async_post,
+):
+    mock_async_post.side_effect = (
+        b'{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"bad batch"}}',
+        b'{"jsonrpc":"2.0","id":0,"result":"0x1"}',
+    )
+    async_w3 = AsyncWeb3(AsyncHTTPProvider())
+    batch = async_w3.batch_requests()
+    batch.add(async_w3.eth.block_number)
+    with pytest.raises(Web3RPCError, match="bad batch"):
+        await batch.async_execute()
+
+    assert not async_w3.provider._is_batching
+    with pytest.raises(Web3ValueError, match="already been executed or cancelled"):
+        await batch.async_execute()
+
+    # a regular request is sent, rather than returned as batch request information
+    assert await async_w3.eth.block_number == 1
+    assert mock_async_post.call_count == 2
+
+
+@pytest.mark.parametrize(
+    "exception", (ClientConnectionError("connection lost"), asyncio.CancelledError())
+)
+@patch(
+    "web3._utils.http_session_manager.HTTPSessionManager.async_make_post_request",
+    new_callable=AsyncMock,
+)
+@pytest.mark.asyncio
+async def test_async_http_batch_execute_interrupted_without_context_manager(
+    mock_async_post, exception
+):
+    mock_async_post.side_effect = (
+        exception,
+        b'{"jsonrpc":"2.0","id":0,"result":"0x1"}',
+    )
+    async_w3 = AsyncWeb3(AsyncHTTPProvider())
+    batch = async_w3.batch_requests()
+    batch.add(async_w3.eth.block_number)
+    with pytest.raises(type(exception)):
+        await batch.async_execute()
+
+    assert not async_w3.provider._is_batching
+    assert batch._async_requests_info == []
+    assert await async_w3.eth.block_number == 1
+
+
+@patch(
+    "web3._utils.http_session_manager.HTTPSessionManager.async_make_post_request",
+    new_callable=AsyncMock,
+)
+@pytest.mark.asyncio
+async def test_async_http_stale_batch_does_not_end_active_batch(mock_async_post):
+    mock_async_post.return_value = b'[{"jsonrpc":"2.0","id":0,"result":"0x1"}]'
+    async_w3 = AsyncWeb3(AsyncHTTPProvider())
+    stale_batch = async_w3.batch_requests()
+    stale_batch.cancel()
+
+    batch = async_w3.batch_requests()
+    batch.add(async_w3.eth.block_number)
+
+    with pytest.raises(Web3ValueError, match="already been executed or cancelled"):
+        await stale_batch.async_execute()
+    stale_batch.cancel()
+
+    assert async_w3.provider._is_batching
+    assert await batch.async_execute() == [1]
     assert not async_w3.provider._is_batching

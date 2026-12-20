@@ -23,6 +23,7 @@ from web3.eth import (
 from web3.exceptions import (
     ProviderConnectionError,
     Web3RPCError,
+    Web3ValueError,
 )
 from web3.geth import (
     Geth,
@@ -134,6 +135,55 @@ def test_http_empty_batch_response(mock_post):
             batch.execute()
 
     # assert that even though there was an error, we have reset the batching state
+    assert not w3.provider._is_batching
+
+
+@patch(
+    "web3._utils.http_session_manager.HTTPSessionManager.make_post_request",
+    new_callable=Mock,
+)
+def test_http_batch_execute_failure_without_context_manager(mock_post):
+    mock_post.side_effect = (
+        b'{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"bad batch"}}',
+        b'{"jsonrpc":"2.0","id":0,"result":"0x1"}',
+    )
+    w3 = Web3(HTTPProvider())
+    batch = w3.batch_requests()
+    batch.add(w3.eth.block_number)
+    with pytest.raises(Web3RPCError, match="bad batch"):
+        batch.execute()
+
+    assert not w3.provider._is_batching
+    assert batch._requests_info == []
+    with pytest.raises(Web3ValueError, match="already been executed or cancelled"):
+        batch.execute()
+
+    # a regular request is sent, rather than returned as batch request information
+    assert w3.eth.block_number == 1
+    assert mock_post.call_count == 2
+
+
+@patch(
+    "web3._utils.http_session_manager.HTTPSessionManager.make_post_request",
+    new_callable=Mock,
+)
+def test_http_stale_batch_does_not_end_active_batch(mock_post):
+    mock_post.return_value = b'[{"jsonrpc":"2.0","id":0,"result":"0x1"}]'
+    w3 = Web3(HTTPProvider())
+    stale_batch = w3.batch_requests()
+    stale_batch.cancel()
+
+    batch = w3.batch_requests()
+    batch.add(w3.eth.block_number)
+
+    with pytest.raises(Web3ValueError, match="already been executed or cancelled"):
+        stale_batch.add(w3.eth.block_number)
+    with pytest.raises(Web3ValueError, match="already been executed or cancelled"):
+        stale_batch.execute()
+    stale_batch.cancel()
+
+    assert w3.provider._is_batching
+    assert batch.execute() == [1]
     assert not w3.provider._is_batching
 
 
