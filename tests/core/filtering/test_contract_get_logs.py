@@ -7,6 +7,11 @@ from web3.exceptions import (
     Web3ValidationError,
 )
 
+NON_INDEXED_FILTER_ADDRESS = "0x5B2063246F2191f18F2675ceDB8b28102e957458"
+NON_INDEXED_FILTER_ADDRESS_OTHER = "0xd3CdA913deB6f67967B99D67aCDFa1712C293601"
+NON_INDEXED_FILTER_BYTES = b"argument-filter-bytes"
+NON_INDEXED_FILTER_BYTES_HEX = "0x" + NON_INDEXED_FILTER_BYTES.hex()
+
 
 def test_contract_get_available_events(
     emitter,
@@ -183,6 +188,105 @@ def test_get_logs_argument_filters_key_validation(
         emitter.events.LogIndexedAndNotIndexed.get_logs(
             argument_filters={"nonExistentKey": "Value shouldn't matter"},
         )
+
+
+@pytest.mark.parametrize("lowercase", (False, True))
+def test_get_logs_non_indexed_address_argument_filter_case(
+    w3,
+    emitter,
+    wait_for_transaction,
+    lowercase,
+):
+    checksum_arg0 = w3.to_checksum_address(NON_INDEXED_FILTER_ADDRESS)
+    checksum_arg1 = w3.to_checksum_address(NON_INDEXED_FILTER_ADDRESS_OTHER)
+    txn_hash = emitter.functions.logAddressNotIndexedArgs(
+        checksum_arg0, checksum_arg1
+    ).transact()
+    wait_for_transaction(w3, txn_hash)
+
+    filter_address = checksum_arg0.lower() if lowercase else checksum_arg0
+
+    logs = emitter.events.LogAddressNotIndexed.get_logs(
+        from_block=1,
+        argument_filters={"arg0": filter_address},
+    )
+    assert len(logs) == 1
+    assert logs[0]["transactionHash"] == txn_hash
+    assert logs[0]["args"]["arg0"] == checksum_arg0
+
+
+@pytest.mark.parametrize(
+    "bytes_form",
+    ("bytes", "hex"),
+)
+def test_get_logs_non_indexed_bytes_argument_filter_encoding(
+    emitter,
+    wait_for_transaction,
+    w3,
+    bytes_form,
+):
+    txn_hash = emitter.functions.logBytes(NON_INDEXED_FILTER_BYTES).transact()
+    wait_for_transaction(w3, txn_hash)
+
+    filter_value = (
+        NON_INDEXED_FILTER_BYTES
+        if bytes_form == "bytes"
+        else NON_INDEXED_FILTER_BYTES_HEX
+    )
+    logs = emitter.events.LogBytes.get_logs(
+        from_block=1,
+        argument_filters={"v": filter_value},
+    )
+    assert len(logs) == 1
+    assert logs[0]["transactionHash"] == txn_hash
+    assert bytes(logs[0]["args"]["v"]) == NON_INDEXED_FILTER_BYTES
+
+
+@pytest.mark.parametrize("lowercase", (False, True))
+def test_create_filter_non_indexed_address_argument_filter_case(
+    w3,
+    emitter,
+    wait_for_transaction,
+    lowercase,
+):
+    checksum_arg0 = w3.to_checksum_address(NON_INDEXED_FILTER_ADDRESS)
+    checksum_arg1 = w3.to_checksum_address(NON_INDEXED_FILTER_ADDRESS_OTHER)
+    filter_address = checksum_arg0.lower() if lowercase else checksum_arg0
+    event_filter = emitter.events.LogAddressNotIndexed.create_filter(
+        from_block="latest",
+        argument_filters={"arg0": filter_address},
+    )
+    txn_hash = emitter.functions.logAddressNotIndexedArgs(
+        checksum_arg0, checksum_arg1
+    ).transact()
+    wait_for_transaction(w3, txn_hash)
+
+    log_entries = event_filter.get_new_entries()
+    assert len(log_entries) == 1
+    assert log_entries[0]["transactionHash"] == txn_hash
+    assert log_entries[0]["args"]["arg0"] == checksum_arg0
+
+
+@pytest.mark.parametrize(
+    "filter_value", (NON_INDEXED_FILTER_BYTES, NON_INDEXED_FILTER_BYTES_HEX)
+)
+def test_create_filter_non_indexed_bytes_argument_filter_encoding(
+    w3,
+    emitter,
+    wait_for_transaction,
+    filter_value,
+):
+    event_filter = emitter.events.LogBytes.create_filter(
+        from_block="latest",
+        argument_filters={"v": filter_value},
+    )
+    txn_hash = emitter.functions.logBytes(NON_INDEXED_FILTER_BYTES).transact()
+    wait_for_transaction(w3, txn_hash)
+
+    log_entries = event_filter.get_new_entries()
+    assert len(log_entries) == 1
+    assert log_entries[0]["transactionHash"] == txn_hash
+    assert bytes(log_entries[0]["args"]["v"]) == NON_INDEXED_FILTER_BYTES
 
 
 # --- async --- #

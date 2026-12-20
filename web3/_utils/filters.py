@@ -32,11 +32,18 @@ from hexbytes import (
     HexBytes,
 )
 
+from web3._utils.abi import (
+    map_abi_data,
+)
 from web3._utils.events import (
     AsyncEventFilterBuilder,
     EventFilterBuilder,
     construct_event_data_set,
     construct_event_topic_set,
+)
+from web3._utils.normalizers import (
+    abi_bytes_to_bytes,
+    addresses_checksummed,
 )
 from web3._utils.validation import (
     validate_address,
@@ -337,6 +344,19 @@ def normalize_data_values(type_string: TypeStr, data_value: Any) -> Any:
     return data_value
 
 
+def normalize_argument_filter_value(abi_type: TypeStr, value: Any) -> Any:
+    """
+    Checksum addresses and convert hex strings to bytes, as decoded event args
+    are. Values that can't be normalized are returned unchanged.
+    """
+    try:
+        return map_abi_data(
+            [addresses_checksummed, abi_bytes_to_bytes], [abi_type], [value]
+        )[0]
+    except (TypeError, ValueError):
+        return value
+
+
 @curry
 def match_fn(
     codec: ABICodec, match_values_and_abi: Collection[tuple[str, Any]], data: Any
@@ -355,14 +375,16 @@ def match_fn(
     ):
         if match_values is None:
             continue
-        normalized_data = normalize_data_values(abi_type, data_value)
+        normalized_data = normalize_argument_filter_value(
+            abi_type, normalize_data_values(abi_type, data_value)
+        )
         for value in match_values:
             if not codec.is_encodable(abi_type, value):
                 raise Web3ValueError(
                     f"Value {value} is of the wrong abi type. "
                     f"Expected {abi_type} typed value."
                 )
-            if value == normalized_data:
+            if normalize_argument_filter_value(abi_type, value) == normalized_data:
                 break
         else:
             return False
