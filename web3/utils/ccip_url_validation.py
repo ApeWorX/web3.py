@@ -65,7 +65,7 @@ def validate_ccip_url_host(url: str) -> None:
 
     try:
         addrinfos = socket.getaddrinfo(hostname, None)
-    except socket.gaierror:
+    except (socket.gaierror, UnicodeError):
         raise Web3ValidationError(
             f"CCIP Read URL hostname '{hostname}' could not be resolved."
         )
@@ -88,7 +88,7 @@ async def async_validate_ccip_url_host(url: str) -> None:
     loop = asyncio.get_running_loop()
     try:
         addrinfos = await loop.run_in_executor(None, socket.getaddrinfo, hostname, None)
-    except socket.gaierror:
+    except (socket.gaierror, UnicodeError):
         raise Web3ValidationError(
             f"CCIP Read URL hostname '{hostname}' could not be resolved."
         )
