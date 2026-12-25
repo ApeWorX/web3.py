@@ -1,3 +1,4 @@
+import asyncio
 import pytest
 import socket
 
@@ -5,6 +6,7 @@ from web3.exceptions import (
     Web3ValidationError,
 )
 from web3.utils.ccip_url_validation import (
+    async_validate_ccip_url_host,
     validate_ccip_url_host,
     validate_ccip_url_scheme,
 )
@@ -93,6 +95,16 @@ class TestValidateCcipUrlHost:
     def test_no_hostname(self):
         with pytest.raises(Web3ValidationError, match="no hostname"):
             validate_ccip_url_host("https:///path")
+
+    def test_invalid_idna_hostname(self):
+        url = "https://" + "a" * 64 + ".example/api"
+        with pytest.raises(Web3ValidationError, match="could not be resolved"):
+            validate_ccip_url_host(url)
+
+    def test_async_invalid_idna_hostname(self):
+        url = "https://" + "a" * 64 + ".example/api"
+        with pytest.raises(Web3ValidationError, match="could not be resolved"):
+            asyncio.run(async_validate_ccip_url_host(url))
 
 
 # -- custom validator tests -- #
