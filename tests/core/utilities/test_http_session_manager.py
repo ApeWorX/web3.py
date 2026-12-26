@@ -589,3 +589,61 @@ async def test_session_manager_async_use_new_session_if_session_closed_for_cache
 
     # appropriately close the new session
     await session2.close()
+
+
+def test_session_manager_make_post_request_preserves_jsonrpc_error_body(
+    mocker, http_session_manager
+):
+    from requests import HTTPError
+
+    err_body = b'{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"too big"}}'
+    resp = MockedResponse(status_code=400)
+    resp.content = err_body
+    resp.raise_for_status = mocker.Mock(side_effect=HTTPError("400"))
+    mocker.patch("requests.Session.post", return_value=resp)
+
+    assert (
+        http_session_manager.make_post_request(TEST_URI, data=b"request") == err_body
+    )
+    resp.raise_for_status.assert_not_called()
+
+    html_resp = MockedResponse(status_code=502)
+    html_resp.content = b"<html>Bad Gateway</html>"
+    html_resp.raise_for_status = mocker.Mock(side_effect=HTTPError("502"))
+    mocker.patch("requests.Session.post", return_value=html_resp)
+    with pytest.raises(HTTPError, match="502"):
+        http_session_manager.make_post_request(TEST_URI, data=b"request")
+
+
+@pytest.mark.asyncio
+async def test_session_manager_async_make_post_request_preserves_jsonrpc_error_body(
+    mocker, http_session_manager
+):
+    err_body = b'{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"too big"}}'
+    resp = mocker.MagicMock()
+    resp.read = mocker.AsyncMock(return_value=err_body)
+    resp.raise_for_status = mocker.Mock(side_effect=RuntimeError("400"))
+    mocker.patch(
+        "aiohttp.ClientSession.post", new_callable=mocker.AsyncMock, return_value=resp
+    )
+
+    body = await http_session_manager.async_make_post_request(TEST_URI, data=b"request")
+    assert body == err_body
+    resp.raise_for_status.assert_not_called()
+
+    cache_key = generate_cache_key(f"{id(asyncio.get_event_loop())}:{TEST_URI}")
+    session = http_session_manager.session_cache.get_cache_entry(cache_key)
+    assert session._raise_for_status is False
+
+    html_resp = mocker.MagicMock()
+    html_resp.read = mocker.AsyncMock(return_value=b"<html>Bad Gateway</html>")
+    html_resp.raise_for_status = mocker.Mock(side_effect=RuntimeError("502"))
+    mocker.patch(
+        "aiohttp.ClientSession.post",
+        new_callable=mocker.AsyncMock,
+        return_value=html_resp,
+    )
+    with pytest.raises(RuntimeError, match="502"):
+        await http_session_manager.async_make_post_request(TEST_URI, data=b"request")
+
+    await session.close()
