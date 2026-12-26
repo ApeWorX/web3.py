@@ -23,6 +23,7 @@ from web3.eth import (
 from web3.exceptions import (
     ProviderConnectionError,
     Web3RPCError,
+    Web3ValueError,
 )
 from web3.geth import (
     Geth,
@@ -134,6 +135,30 @@ def test_http_empty_batch_response(mock_post):
             batch.execute()
 
     # assert that even though there was an error, we have reset the batching state
+    assert not w3.provider._is_batching
+
+
+@patch(
+    "web3._utils.http_session_manager.HTTPSessionManager.make_post_request",
+    return_value=b'{"jsonrpc":"2.0","id":0,"error":{"code":-32000,"message":"boom"}}',
+)
+def test_direct_batch_execute_error_resets_batching_and_stale_cancel_is_safe(mock_post):
+    w3 = Web3(HTTPProvider())
+    batch = w3.batch_requests()
+    batch.add(w3.eth.block_number)
+    with pytest.raises(Web3RPCError, match="boom"):
+        batch.execute()
+
+    assert not w3.provider._is_batching
+
+    # Starting a new batch and calling cancel() on the stale handle must not clear the new batch
+    fresh_batch = w3.batch_requests()
+    batch.cancel()
+    assert w3.provider._is_batching
+    assert w3.provider._batching_context.get() is fresh_batch
+    with pytest.raises(Web3ValueError, match="already been executed or cancelled"):
+        batch.add(w3.eth.block_number)
+    fresh_batch.cancel()
     assert not w3.provider._is_batching
 
 
