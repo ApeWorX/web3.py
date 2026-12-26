@@ -2,6 +2,7 @@ import asyncio
 from concurrent.futures import (
     ThreadPoolExecutor,
 )
+import json
 import logging
 import os
 import threading
@@ -136,6 +137,20 @@ class HTTPSessionManager:
         response.raise_for_status()
         return response.json()
 
+    @staticmethod
+    def _is_jsonrpc_error_response(body: bytes | str) -> bool:
+        try:
+            payload = json.loads(body)
+        except (ValueError, TypeError):
+            return False
+        if isinstance(payload, dict):
+            return "error" in payload
+        if isinstance(payload, list) and payload:
+            return all(isinstance(item, dict) for item in payload) and any(
+                "error" in item or "jsonrpc" in item for item in payload
+            )
+        return False
+
     def make_post_request(
         self, endpoint_uri: URI, data: bytes | dict[str, Any], **kwargs: Any
     ) -> bytes:
@@ -148,11 +163,13 @@ class HTTPSessionManager:
         with self.get_response_from_post_request(
             endpoint_uri, data=data, **kwargs
         ) as response:
-            response.raise_for_status()
             if kwargs.get("stream"):
+                response.raise_for_status()
                 return self._handle_streaming_response(response, start, timeout)
-            else:
-                return response.content
+            body = response.content
+            if not self._is_jsonrpc_error_response(body):
+                response.raise_for_status()
+            return body
 
     @staticmethod
     def _handle_streaming_response(
@@ -188,7 +205,7 @@ class HTTPSessionManager:
             if cache_key not in self.session_cache:
                 if session is None:
                     session = ClientSession(
-                        raise_for_status=True,
+                        raise_for_status=False,
                         connector=TCPConnector(
                             force_close=True, enable_cleanup_closed=True
                         ),
@@ -319,8 +336,10 @@ class HTTPSessionManager:
         response = await self.async_get_response_from_post_request(
             endpoint_uri, data=data, **kwargs
         )
-        response.raise_for_status()
-        return await response.read()
+        body = await response.read()
+        if not self._is_jsonrpc_error_response(body):
+            response.raise_for_status()
+        return body
 
     async def _async_close_evicted_sessions(
         self, timeout: float, evicted_sessions: list[ClientSession]
