@@ -6,11 +6,15 @@ from eth_typing import (
 
 from web3._utils.method_formatters import (
     get_error_formatters,
+    get_result_formatters,
     raise_contract_logic_error_on_revert,
     storage_key_to_hexstr,
 )
 from web3._utils.rpc_abi import (
     RPC,
+)
+from web3.datastructures import (
+    AttributeDict,
 )
 from web3.exceptions import (
     ContractLogicError,
@@ -236,3 +240,42 @@ def test_storage_key_to_hexstr(input_value, expected_output):
             storage_key_to_hexstr(input_value)
     else:
         assert storage_key_to_hexstr(input_value) == expected_output
+
+
+@pytest.mark.parametrize("to_result_type", (dict, AttributeDict.recursive))
+@pytest.mark.parametrize(
+    "status,expected_status",
+    (
+        (
+            {
+                "startingBlock": "0x0",
+                "currentBlock": "0x4346fe",
+                "highestBlock": "0x434806",
+                "pulledStates": "0x0",
+                "knownStates": "0x0",
+            },
+            {
+                "startingBlock": 0,
+                "currentBlock": 4409086,
+                "highestBlock": 4409350,
+                "pulledStates": 0,
+                "knownStates": 0,
+            },
+        ),
+        # geth serializes ``ethereum.SyncProgress`` without json tags
+        (
+            {"StartingBlock": 0, "CurrentBlock": 4409086, "HighestBlock": 4409350},
+            {"StartingBlock": 0, "CurrentBlock": 4409086, "HighestBlock": 4409350},
+        ),
+    ),
+    ids=("hex-values", "geth-integer-values"),
+)
+def test_eth_subscribe_formats_geth_syncing_result(
+    to_result_type, status, expected_status
+):
+    formatter = get_result_formatters(RPC.eth_subscribe, None)
+    message = {
+        "subscription": "0x1",
+        "result": to_result_type({"syncing": True, "status": status}),
+    }
+    assert formatter(message)["result"] == {"syncing": True, "status": expected_status}
