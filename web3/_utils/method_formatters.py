@@ -424,7 +424,7 @@ SYNCING_FORMATTERS = {
 syncing_formatter = type_aware_apply_formatters_to_dict(SYNCING_FORMATTERS)
 
 GETH_SYNCING_SUBSCRIPTION_FORMATTERS = {
-    "status": SYNCING_FORMATTERS,
+    "status": syncing_formatter,
 }
 
 TRANSACTION_POOL_CONTENT_FORMATTERS = {
