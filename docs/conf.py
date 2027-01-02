@@ -45,7 +45,7 @@ master_doc = "index"
 
 # General information about the project.
 project = "web3.py"
-copyright = "2016-2025, The Ethereum Foundation"
+copyright = "2016-2027, The Ethereum Foundation"
 
 __version__ = package_version("web3")
 # The version info for the project you're documenting, acts as replacement for
